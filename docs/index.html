@@ -46,7 +46,7 @@
         const BLOCK = 6 // 切り出す範囲は、地図の z = BLOCK のタイルがちょうど本物のタイルに重なるように選ぶ
         const HOME = 12 // 切り出した直後のズーム
         const BITS = 1000n // 位置の小数部のビット数。世界全体を 1 とする
-        const TILES = new URL('tiles/', location.href).href
+        let TILES = new URL('tiles/', location.href).href
 
         let map
         let root = { z: 0, x: 0n, y: 0n } // x, y は左上の、z + BLOCK におけるタイル番号
@@ -216,10 +216,42 @@
             return { zoom, x, y }
         }
 
+        // Service Worker にタイルの要求を受けてもらう
+        async function useServiceWorker(enqueue) {
+            navigator.serviceWorker.addEventListener('message', ({ data, ports: [port] }) => enqueue(data, port))
+            navigator.serviceWorker.startMessages()
+
+            const registration = await navigator.serviceWorker.register('./sw.js')
+            const ready = async () => { // 古い版が残っていれば、新しい版に入れ替わるのを待つ
+                await registration.update().catch(() => {}) // オフラインなら今の版を使う
+                const worker = registration.installing ?? registration.waiting ?? registration.active
+                while (!['activated', 'redundant'].includes(worker.state)) {
+                    await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
+                }
+            }
+            await Promise.race([ready(), new Promise(resolve => setTimeout(resolve, 3000))])
+            for (let i = 0; !navigator.serviceWorker.controller; i++) { // 初回と、強制再読み込みのあと
+                if (i === 60) throw new Error('Service Worker がページを引き受けない')
+                registration.active?.postMessage('claim')
+                await new Promise(resolve => setTimeout(resolve, 50))
+            }
+        }
+
+        // Service Worker が使えないとき（アプリ内ブラウザなど）は、MapLibre からの要求をページの中で受ける
+        function useProtocol(maplibregl, enqueue) {
+            TILES = 'mandelbrot://tiles/'
+            maplibregl.addProtocol('mandelbrot', ({ url }) => new Promise((resolve, reject) => {
+                const [z, x, y, size] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)$/).slice(1)
+                const { port1, port2 } = new MessageChannel()
+                port1.onmessage = ({ data }) => data ? resolve({ data }) : reject(new DOMException('', 'AbortError'))
+                enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size) }, port2)
+            }))
+        }
+
         async function start() {
             const library = import('https://cdn.jsdelivr.net/npm/maplibre-gl@6.21.0/dist/maplibre-gl.mjs')
 
-            // Service Worker から頼まれたタイルを、手分けして計算する。結果はポートから直接返る
+            // 頼まれたタイルを手分けして計算する。結果はポートから直接返る
             const free = []
             const assign = () => {
                 while (jobs.length && free.length) {
@@ -238,27 +270,17 @@
                 }
                 free.push(worker)
             }
-            navigator.serviceWorker.addEventListener('message', ({ data, ports: [port] }) => {
-                jobs.push({ ...data, port })
+            const enqueue = (job, port) => {
+                jobs.push({ ...job, port })
                 assign()
-            })
-            navigator.serviceWorker.startMessages()
-
-            const registration = await navigator.serviceWorker.register('./sw.js')
-            const ready = async () => { // 古い版が残っていれば、新しい版に入れ替わるのを待つ
-                await registration.update().catch(() => {}) // オフラインなら今の版を使う
-                const worker = registration.installing ?? registration.waiting ?? registration.active
-                while (!['activated', 'redundant'].includes(worker.state)) {
-                    await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
-                }
-            }
-            await Promise.race([ready(), new Promise(resolve => setTimeout(resolve, 3000))])
-            while (!navigator.serviceWorker.controller) { // 初回と、強制再読み込みのあと
-                (await navigator.serviceWorker.ready).active.postMessage('claim')
-                await new Promise(resolve => setTimeout(resolve, 50))
             }
 
+            const unavailable = await useServiceWorker(enqueue).then(() => null, error => error)
             const maplibregl = await library
+            if (unavailable) {
+                console.info('Service Worker を使わずに動かします:', unavailable.message)
+                useProtocol(maplibregl, enqueue)
+            }
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
             map = new maplibregl.Map({
                 container: 'map', transformRequest, minZoom, maxZoom, ...camera,
