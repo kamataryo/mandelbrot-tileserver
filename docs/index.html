@@ -91,7 +91,7 @@
             return { zoom: root.z + map.getZoom(), x, y }
         }
 
-        function locate({ zoom, x, y }) { // 位置に合わせて切り出す範囲を選び、その中での中心とズームを返す
+        function locate({ zoom, x, y, ...angles }) { // 位置に合わせて切り出す範囲を選び、その中での中心とズームを返す
             const z = zoom <= 18 ? 0 : Math.floor(zoom) - HOME
             const unit = Number(BITS) - z - BLOCK, last = (1n << BigInt(z + BLOCK)) - (1n << BigInt(BLOCK))
             const corner = v => {
@@ -100,7 +100,7 @@
             }
             root = { z, x: corner(x), y: corner(y) }
             const [fx, fy] = [[x, root.x], [y, root.y]].map(([v, c]) => Number(v - shift(c, unit) >> BITS - BigInt(z) - 52n) / 2 ** 52)
-            return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z }
+            return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z, ...angles }
         }
 
         // ---- 計算待ちのタイル ----
@@ -276,19 +276,20 @@
         }
 
         // ---- URL ----
-        // #ズーム/x/y。x と y は、そのズームより 12 段細かいタイルの番号
+        // #ズーム/x/y/回転/傾き。x と y は、そのズームより 12 段細かいタイルの番号。回転も傾きも 0 なら省く
         function save() {
             const { zoom, x, y } = getPosition(), z = zoom.toFixed(2)
             const [px, py] = [x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))
-            history.replaceState(null, '', `#${z}/${px}/${py}`)
+            const angles = [map.getBearing(), map.getPitch()].map(v => Number(v.toFixed(1)))
+            history.replaceState(null, '', '#' + [z, px, py, ...angles.some(Boolean) ? angles : []].join('/'))
             document.title = `Mandelbrot Map z${Math.round(zoom)}`
         }
         function load() {
-            const match = location.hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})$/)
-            if (!match) return { zoom: 1, x: 1n << BITS - 1n, y: 1n << BITS - 1n }
+            const match = location.hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})(?:\/(-?\d{1,3}(?:\.\d+)?)\/(\d{1,2}(?:\.\d+)?))?$/)
+            if (!match) return { zoom: 1, x: 1n << BITS - 1n, y: 1n << BITS - 1n, bearing: 0, pitch: 0 }
             const zoom = Math.min(Number(match[1]), MAX_TILE_ZOOM - 1), bits = BITS - BigInt(Math.floor(match[1]) + 12)
-            const [x, y] = match.slice(2).map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
-            return { zoom, x, y }
+            const [x, y] = match.slice(2, 4).map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
+            return { zoom, x, y, bearing: Number(match[4] ?? 0), pitch: Math.min(60, match[5] ?? 0) }
         }
 
         // Service Worker にタイルの要求を受けてもらう
@@ -384,7 +385,10 @@
                 else if (!map.terrain) showRelief()
             })
             map.on('render', adjustRelief)
-            map.once('load', showFull)
+            map.once('load', () => {
+                showFull()
+                if (map.getPitch()) showRelief()
+            })
             // 地図が動いて要らなくなったタイルは計算しない
             map.on('sourcedataabort', ({ coord, source }) => {
                 if (!coord || !source) return
