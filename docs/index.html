@@ -62,27 +62,23 @@
             margin-bottom: 24px;
         }
         dialog[data-stage=rendering]::backdrop {
-            background: none;
+            background: repeating-linear-gradient(45deg, #5559 0 8px, #7779 8px 16px);
         }
         dialog form {
             display: grid;
             gap: 16px;
         }
-        .easings, .scope {
+        .easings {
             display: grid;
-            grid: repeat(4, auto) / auto-flow 1fr;
+            grid: 56px / auto-flow 1fr;
             gap: 2px;
         }
-        .scope {
-            grid: 44px / auto-flow 44px;
-        }
-        .easings label, .scope label {
+        .easings label {
             position: relative;
-            aspect-ratio: 1;
             border-radius: 6px;
             cursor: pointer;
         }
-        .easings input, .scope input {
+        .easings input {
             position: absolute;
             inset: 0;
             width: 100%;
@@ -91,17 +87,19 @@
             opacity: 0;
             cursor: pointer;
         }
-        .easings label:hover, .scope label:hover {
+        .easings label:hover {
             background: #eee;
         }
-        .easings label:has(:checked), .scope label:has(:checked) {
+        .easings label:has(:checked) {
             background: #fa0;
         }
-        .easings label:has(:focus-visible), .scope label:has(:focus-visible) {
+        .easings label:has(:focus-visible) {
             outline: 2px solid #333;
         }
         dialog svg {
             display: block;
+            width: 100%;
+            height: 100%;
             fill: none;
             stroke: #333;
             stroke-width: 1.5;
@@ -173,11 +171,6 @@
             border-radius: 6px;
             background: #000;
         }
-        @media (max-width: 520px) {
-            .easings {
-                grid: auto / repeat(8, 1fr);
-            }
-        }
     </style>
 </head>
 <body>
@@ -186,7 +179,6 @@
         <form method="dialog" class="settings">
             <div class="easings" role="radiogroup" aria-label="Easing"></div>
             <div class="speed">
-                <div class="scope" role="radiogroup" aria-label="Scope"></div>
                 <input type="range" name="speed" min="-2" max="4" step="0.1" value="0.6" aria-label="Speed">
                 <output name="duration"></output>
             </div>
@@ -579,6 +571,7 @@
                 cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}${job.dem ? '&dem=1' : ''}`)
             })
             addEventListener('hashchange', () => {
+                if (rendering) return // 書き出しが終わったときに、その URL へ移る
                 rise = 0
                 jump(load())
                 track()
