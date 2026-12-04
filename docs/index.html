@@ -2,15 +2,22 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <script>
+        // 引っ越し前の住所で開かれたら、場所（# 以降）ごと新しい住所へ送る
+        if (location.hostname === 'kamataryo.github.io') location.replace('https://mandelbrot-tileserver.kamataryo.workers.dev/' + location.search + location.hash)
+    </script>
+    <link rel="canonical" href="https://mandelbrot-tileserver.kamataryo.workers.dev/">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta property="og:url" content="https://kamataryo.github.io/mandelbrot-tileserver/" />
+    <meta property="og:url" content="https://mandelbrot-tileserver.kamataryo.workers.dev/" />
     <meta property="og:type" content="website" /> 
     <meta property="og:title" content="Mandelbrot Map" /> 
-    <meta property="og:description" content="Exolore Mandelbrot set." /> 
+    <meta property="og:description" content="Explore Mandelbrot set." /> 
     <meta property="og:site_name" content="Mandelbrot Map" /> 
-    <meta property="og:image" content=" https://kamataryo.github.io/mandelbrot-tileserver/ogp.png" />
+    <meta property="og:image" content="https://mandelbrot-tileserver.kamataryo.workers.dev/ogp.png" />
     <title>Mandelbrot Map</title>
+    <link rel="icon" href="./icon.png">
+    <link rel="apple-touch-icon" href="./icon.png">
     <link rel="stylesheet" href="./vendor/maplibre-gl-6.21.0/maplibre-gl.css">
     <style>
         html, body, #map {
