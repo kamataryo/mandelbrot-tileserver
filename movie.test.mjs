@@ -63,7 +63,7 @@ test('遠くへ跳ぶときは、両方が画面に入るまで引く', () => {
   assert.ok(Math.abs(top - (50 - Math.log2(1e9 / SCREEN))) < 1, `${top}`)
 })
 
-test('どの緩急でも、行き過ぎた先まで正しい値になる', () => {
+test('どの緩急でも、ズームの限界まで正しい値になる', () => {
   const path = createPath([stop(1, 0, 0), stop(879, 0, 0), stop(870, 900, 0), ...stops], SCREEN)
   for (const ease of Object.values(easings)) {
     for (const c of follow(path, ease, 50)) {

@@ -32,6 +32,24 @@
         .cover[hidden] {
             display: none;
         }
+        .maplibregl-ctrl-group button {
+            width: 44px;
+            height: 44px;
+        }
+        .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+            background-size: 100%;
+        }
+        .maplibregl-ctrl-top-right .home {
+            margin-top: 16px;
+        }
+        .maplibregl-ctrl-top-right .capture {
+            margin-top: 48px;
+        }
+        @media (max-height: 420px) { /* スマホを横にしたとき、右下の表示に重ならないように詰める */
+            .maplibregl-ctrl-top-right .home, .maplibregl-ctrl-top-right .capture {
+                margin-top: 10px;
+            }
+        }
         .download {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6.5' y='7.5' width='16' height='14' rx='2'/%3E%3Ccircle cx='11.25' cy='11.75' r='.75'/%3E%3Cpath d='m7 20 4-4 2.5 2.5L18 14l4.5 4.5'/%3E%3C/svg%3E");
         }
@@ -125,7 +143,7 @@
             height: 40px;
             border-radius: 6px;
             overflow: hidden;
-            background: linear-gradient(#bbb, #bbb) center / 60% 2px no-repeat #f4f4f4;
+            background: linear-gradient(#bbb, #bbb) center / 88% 2px no-repeat #f4f4f4;
         }
         .preview i, .ball {
             position: absolute;
@@ -145,8 +163,12 @@
         }
         dialog footer {
             display: flex;
+            align-items: center;
             justify-content: flex-end;
             gap: 8px;
+        }
+        dialog footer output {
+            flex: 1;
         }
         dialog button, dialog a {
             padding: 8px 16px;
@@ -183,11 +205,11 @@
                 <output name="duration"></output>
             </div>
             <div class="preview" aria-hidden="true"><div class="marks"></div><div class="ball"></div></div>
-            <footer><button>Cancel</button><button value="render" class="primary">Create</button></footer>
+            <footer><button>Cancel</button><button value="render" class="primary">Render</button></footer>
         </form>
         <form method="dialog" class="rendering">
             <progress aria-label="Rendering"></progress>
-            <footer><button>Cancel</button></footer>
+            <footer><output>Rendering…</output><button>Cancel</button></footer>
         </form>
         <form method="dialog" class="result">
             <video controls autoplay loop muted playsinline></video>
@@ -392,14 +414,15 @@
             if (map.getPitch()) showRelief()
         }
 
-        function switchRoot() {
+        function switchRoot(position, after) {
             map.once('render', () => {
                 const canvas = map.getCanvas()
                 cover.width = canvas.width
                 cover.height = canvas.height
                 cover.getContext('2d').drawImage(canvas, 0, 0)
                 cover.hidden = false
-                jump(getPosition())
+                jump(position ?? getPosition())
+                after?.()
                 const uncover = () => {
                     if (!map.isSourceLoaded('draft') || map.terrain && !map.isSourceLoaded('dem')) return
                     map.off('render', uncover)
@@ -430,10 +453,19 @@
             })
             map.triggerRepaint()
         }
+        const homeControl = {
+            onAdd() {
+                const group = document.createElement('div')
+                group.className = 'maplibregl-ctrl maplibregl-ctrl-group home'
+                group.innerHTML = '<button type="button" class="maplibregl-ctrl-geolocate" title="Home" aria-label="Home"><span class="maplibregl-ctrl-icon"></span></button>'
+                group.firstChild.addEventListener('click', () => location.hash = '#0/2048/2048') // 0/0/0 のタイルの真ん中。戻るボタンで元の場所に戻れる
+                return group
+            },
+        }
         const captureControl = {
             onAdd() {
                 const group = document.createElement('div')
-                group.className = 'maplibregl-ctrl maplibregl-ctrl-group'
+                group.className = 'maplibregl-ctrl maplibregl-ctrl-group capture'
                 group.innerHTML = '<button type="button" title="Download PNG" aria-label="Download PNG"><span class="maplibregl-ctrl-icon download"></span></button>'
                 group.firstChild.addEventListener('click', download)
                 if (window.VideoEncoder) {
@@ -537,6 +569,7 @@
                 style: { version: 8, transition: { duration: 0 }, sources: { draft: draft() }, layers: [layer('draft')] },
             })
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
+            map.addControl(homeControl)
             map.addControl(captureControl)
             map.getContainer().append(cover)
             cover.hidden = true
@@ -573,8 +606,7 @@
             addEventListener('hashchange', () => {
                 if (rendering) return // 書き出しが終わったときに、その URL へ移る
                 rise = 0
-                jump(load())
-                track()
+                switchRoot(load(), save)
             })
         }
         start()

@@ -1,17 +1,12 @@
 // 録画した URL をつないで動画にする。map や load、jump など、index.html のものを使う
 
 // ---- 緩急 ----
-// 経過時間（0 〜 1）から進み具合を決める。行き過ぎて戻るものもある
+// 経過時間（0 〜 1）から進み具合（0 〜 1）を決める
 const easings = {
   'Linear': t => t,
   'Ease in': t => t * t,
   'Ease out': t => t * (2 - t),
   'Ease in out': t => t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2,
-  'Back': t => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2,
-  'Bounce': t => {
-    const [offset, height] = t < 4 / 11 ? [0, 0] : t < 8 / 11 ? [6 / 11, 0.75] : t < 10 / 11 ? [9 / 11, 0.9375] : [10.5 / 11, 0.984375]
-    return 7.5625 * (t - offset) ** 2 + height
-  },
 }
 
 // ---- 経路 ----
@@ -63,12 +58,9 @@ function createPath(stops, screen) {
     length: total,
     marks: [...legs.map(leg => leg.start), total],
 
-    /** 道のり u での居場所。両端からはみ出せば、その先へ延ばす */
+    /** 道のり u での居場所 */
     at(u) {
-      const { a, b, move, length, start } = legs[Math.max(0, legs.findLastIndex(leg => leg.start <= u))]
-      // 行き過ぎても、ズームの限界で止まる
-      const [low, high] = move.zoom ? [-a.zoom / move.zoom, (MAX_TILE_ZOOM - 1 - a.zoom) / move.zoom].sort((p, q) => p - q) : [-Infinity, Infinity]
-      const s = clamp((u - start) / length, low, high)
+      const { a, b, move, length, start } = legs.findLast(leg => leg.start <= u), s = (u - start) / length
       // ズームの中心が画面の上で動かないように進む。桁落ちしないよう、深いほうの端から測る
       const D = Math.abs(move.zoom), [deep, far, t] = move.zoom > 0 ? [b, a, 1 - s] : [a, b, s]
       const g = D < 1e-6 ? t : D < 30 ? Math.expm1(D * t * Math.LN2) / Math.expm1(D * Math.LN2) : 2 ** (D * (t - 1)) - 2 ** -D
@@ -232,8 +224,8 @@ function openMovie(stops) {
   const [ball, progress, video, link, message] = ['.ball', 'progress', 'video', 'a', '.message'].map(s => dialog.querySelector(s))
   const abort = new AbortController()
 
-  const curve = f => Array.from({ length: 49 }, (_, k) => `${4 + k / 3},${(17 - 10 * f(k / 48)).toFixed(2)}`).join(' ')
-  const at = u => 20 + 60 * u / path.length // プレビューの左端からの位置（%）。行き過ぎる分を空けておく
+  const curve = f => Array.from({ length: 49 }, (_, k) => `${4 + k / 3},${(19 - 14 * f(k / 48)).toFixed(2)}`).join(' ')
+  const at = u => 6 + 88 * u / path.length // プレビューの左端からの位置（%）
   form.querySelector('.easings').innerHTML = Object.entries(easings).map(([name, f]) =>
     `<label title="${name}"><input type="radio" name="easing" value="${name}" aria-label="${name}"><svg viewBox="0 0 24 24"><polyline points="${curve(f)}"/></svg></label>`).join('')
   form.querySelector('.marks').innerHTML = path.marks.map(u => `<i style="left:${at(u)}%"></i>`).join('')
