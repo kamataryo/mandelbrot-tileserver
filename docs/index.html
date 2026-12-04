@@ -18,48 +18,167 @@
             width: 100%;
             height: 100%;
         }
+        #map {
+            background: #000;
+        }
+        .cover {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        .cover[hidden] {
+            display: none;
+        }
     </style>
 </head>
 <body>
     <div id="map"></div>
     <script src="https://cdn.geolonia.com/v1/embed?geolonia-api-key=YOUR-API-KEY"></script>
     <script>
-        const style = {
-            "version": 8,
-            "name": "Tmp",
-            "metadata": {},
-            "sources": {
-                'mandelbrot': {
-                    'type': 'raster',
-                    'tiles': [
-                        location.href + 'tiles/{z}/{x}/{y}.png'
-                    ],
-                    'tileSize': 256,
-                    'attribution':''
-                }
-            },
-            "layers": [
-                {
-                'id': 'simple-tiles',
-                'type': 'raster',
-                'source': 'mandelbrot',
-                'minzoom': 0,
-                'maxzoom': 22
-                }
-            ],
-            "id": "tmp"
-        }
-        window.addEventListener('load', () => {
-            navigator.serviceWorker.register('./sw.js').then((registration) => {
-                if(!registration.active) {
-                    location.href = './'
-                } else {
-                    new window.geolonia.Map({ container: '#map', style })
-                }
-            })
+        // MapLibre のタイルは z = 25 までしか扱えない。そこで、深くなったら今いる場所の周りを切り出し、
+        // それを地図の全体とみなして z を小さく戻す。タイルの URL には、切り出す前の本当の z/x/y を使う
+        const MAX_TILE_ZOOM = 880 // sw.js と同じ値
+        const BLOCK = 6 // 切り出す範囲は、地図の z = BLOCK のタイルがちょうど本物のタイルに重なるように選ぶ
+        const HOME = 12 // 切り出した直後のズーム
+        const BITS = 1000n // 位置の小数部のビット数。世界全体を 1 とする
+        const TILES = new URL('tiles/', location.href).href
 
+        let map
+        let root = { z: 0, x: 0n, y: 0n } // x, y は左上の、z + BLOCK におけるタイル番号
+
+        const shift = (v, n) => n >= 0 ? v << BigInt(n) : v >> BigInt(-n)
+
+        const transformRequest = url => {
+            const match = url.startsWith(TILES) && url.slice(TILES.length).match(/^(\d+),(\d+),(\d+)\/(\d+)\/(\d+)\/(\d+)\.png$/)
+            if (!match) return { url }
+            const [rootZ, rootX, rootY, z, x, y] = match.slice(1).map(BigInt)
+            const at = (corner, i) => shift(corner, Number(z) - BLOCK) + i
+            return { url: `${TILES}${rootZ + z}/${at(rootX, x)}/${at(rootY, y)}.png` }
+        }
+
+        const source = () => ({
+            type: 'raster',
+            tiles: [`${TILES}${root.z},${root.x},${root.y}/{z}/{x}/{y}.png`],
+            tileSize: 256,
+            minzoom: root.z ? BLOCK : 0,
+            maxzoom: Math.min(24, MAX_TILE_ZOOM - root.z),
         })
-            
+        const layer = { id: 'mandelbrot', type: 'raster', source: 'mandelbrot', paint: { 'raster-fade-duration': 0 } }
+        const zoomRange = () => [root.z ? BLOCK : 0, Math.min(22, MAX_TILE_ZOOM - root.z - 1)]
+
+        // ---- 地図の中心と、本当の位置の変換 ----
+        function getPosition() {
+            const { lng, lat } = map.getCenter().wrap()
+            const fraction = [(lng + 180) / 360, 0.5 - Math.asinh(Math.tan(lat * Math.PI / 180)) / (2 * Math.PI)]
+            const [x, y] = fraction.map((f, i) =>
+                shift([root.x, root.y][i], Number(BITS) - root.z - BLOCK) + shift(BigInt(Math.round(f * 2 ** 52)), Number(BITS) - root.z - 52))
+            return { zoom: root.z + map.getZoom(), x, y }
+        }
+
+        function locate({ zoom, x, y }) { // 位置に合わせて切り出す範囲を選び、その中での中心とズームを返す
+            const z = zoom <= 18 ? 0 : Math.floor(zoom) - HOME
+            const unit = Number(BITS) - z - BLOCK, last = (1n << BigInt(z + BLOCK)) - (1n << BigInt(BLOCK))
+            const corner = v => {
+                const c = (v >> BigInt(unit)) - (1n << BigInt(BLOCK - 1))
+                return c < 0n ? 0n : c > last ? last : c
+            }
+            root = { z, x: corner(x), y: corner(y) }
+            const [fx, fy] = [[x, root.x], [y, root.y]].map(([v, c]) => Number(v - shift(c, unit) >> BITS - BigInt(z) - 52n) / 2 ** 52)
+            return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z }
+        }
+
+        // ---- 付け替え ----
+        const cover = document.createElement('canvas') // タイルを読み直す間、直前の絵を重ねておく
+        cover.className = 'cover'
+
+        function jump(position) {
+            const camera = locate(position)
+            map.removeLayer('mandelbrot')
+            map.removeSource('mandelbrot')
+            map.setMinZoom(0)
+            map.setMaxZoom(24)
+            map.jumpTo(camera)
+            const [min, max] = zoomRange()
+            map.setMinZoom(min)
+            map.setMaxZoom(max)
+            map.addSource('mandelbrot', source())
+            map.addLayer(layer)
+        }
+
+        function switchRoot() {
+            map.once('render', () => {
+                const canvas = map.getCanvas()
+                cover.width = canvas.width
+                cover.height = canvas.height
+                cover.getContext('2d').drawImage(canvas, 0, 0)
+                cover.hidden = false
+                jump(getPosition())
+                map.once('idle', () => { cover.hidden = true })
+            })
+            map.triggerRepaint()
+        }
+
+        function needsSwitch() {
+            const zoom = map.getZoom()
+            if (zoom > 18 && root.z + zoom < MAX_TILE_ZOOM - 4) return true
+            if (!root.z) return false
+            const { lng, lat } = map.getCenter()
+            return zoom < 8 || Math.abs(lng) > 90 || Math.abs(lat) > 66
+        }
+
+        // ---- URL ----
+        // #ズーム/x/y。x と y は、そのズームより 12 段細かいタイルの番号
+        function save() {
+            const { zoom, x, y } = getPosition(), z = zoom.toFixed(2)
+            const [px, py] = [x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))
+            history.replaceState(null, '', `#${z}/${px}/${py}`)
+            document.title = `Mandelbrot Map z${Math.round(zoom)}`
+        }
+        function load() {
+            const match = location.hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})$/)
+            if (!match) return { zoom: 1, x: 1n << BITS - 1n, y: 1n << BITS - 1n }
+            const zoom = Math.min(Number(match[1]), MAX_TILE_ZOOM - 1), bits = BITS - BigInt(Math.floor(match[1]) + 12)
+            const [x, y] = match.slice(2).map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
+            return { zoom, x, y }
+        }
+
+        async function start() {
+            // Service Worker から頼まれたタイルを、手分けして計算する。結果はポートから直接返る
+            const workers = Array.from({ length: navigator.hardwareConcurrency || 4 }, () => new Worker('./tile.js'))
+            let next = 0
+            navigator.serviceWorker.addEventListener('message', ({ data, ports }) => workers[next++ % workers.length].postMessage(data, ports))
+            navigator.serviceWorker.startMessages()
+
+            // 古い版が残っていれば、新しい版に入れ替わるのを待つ
+            const registration = await navigator.serviceWorker.register('./sw.js')
+            await registration.update().catch(() => {}) // オフラインなら今の版を使う
+            const worker = registration.installing ?? registration.waiting ?? registration.active
+            while (!['activated', 'redundant'].includes(worker.state)) {
+                await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
+            }
+            if (navigator.serviceWorker.controller !== registration.active) {
+                await new Promise(resolve => {
+                    navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
+                    registration.active.postMessage('claim')
+                })
+            }
+
+            const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
+            map = new window.geolonia.Map({
+                container: '#map', transformRequest, minZoom, maxZoom, ...camera,
+                style: { version: 8, sources: { mandelbrot: source() }, layers: [layer] },
+            })
+            map.getContainer().append(cover)
+            cover.hidden = true
+            map.on('moveend', () => {
+                save()
+                if (needsSwitch()) switchRoot()
+            })
+            addEventListener('hashchange', () => jump(load()))
+        }
+        start()
     </script>
 </body>
 </html>

@@ -1,0 +1,70 @@
+// 実行: node --test
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import vm from 'node:vm'
+
+// Web Worker の importScripts の代わり
+globalThis.importScripts = file => vm.runInThisContext(readFileSync(new URL(file, new URL('./docs/', import.meta.url)), 'utf8'))
+importScripts('./tile.js')
+const { iterations } = globalThis
+
+// 定義どおりに BigInt で反復する。px, py はタイルの左上からの画素数
+function exact(z, x, y, px, py) {
+  const bits = z + 160, B = BigInt(bits), unit = 2 ** -80
+  const pixel = 4n << BigInt(bits - z - 9 - 10) // 1/1024 画素
+  const at = (t, p) => (t * 512n * 1024n + BigInt(Math.round(p * 1024))) * pixel - (2n << B)
+  const cx = at(x, px), cy = at(y, py)
+  let a = 0n, b = 0n
+  for (let n = 0; n <= 50000; n++) {
+    const r = (Number(a >> B - 80n) * unit) ** 2 + (Number(b >> B - 80n) * unit) ** 2
+    if (r > 2 ** 16) return Math.max(0, n + 1 - Math.log2(Math.log2(r) / 2))
+    const t = (a * a - b * b >> B) + cx
+    b = (a * b >> B - 1n) + cy
+    a = t
+  }
+  return -1
+}
+
+// c = i は集合の縁にあり、どこまで拡大しても枝が続く。そこを含むタイルの番号
+const around = z => [2n ** BigInt(z) / 2n, 2n ** BigInt(z) * 3n / 4n]
+
+for (const z of [2, 10, 25, 60, 200, 880]) {
+  test(`z = ${z} のタイルが BigInt の直接計算と一致する`, () => {
+    const [x, y] = around(z), values = iterations(z, x, y)
+    let compared = 0
+    for (let j = 3; j < 512; j += 72) {
+      for (let i = 3; i < 512; i += 72) {
+        const want = exact(z, x, y, i + 0.5, j + 0.5)
+        if (Math.abs(want - exact(z, x, y, i + 0.501, j + 0.5)) > 0.1) continue // ごくわずかなずれで値が変わる画素
+        compared++
+        const got = values[j * 512 + i]
+        assert.ok(want < 0 ? got < 0 : Math.abs(got - want) < 0.2, `(${i}, ${j}): ${got} ≠ ${want}`)
+      }
+    }
+    assert.ok(compared > 40, `比較できた画素が少ない: ${compared}`)
+  })
+}
+
+test('上下のズームのタイルがつながる', () => {
+  for (const z of [3, 70]) {
+    const [x, y] = around(z), parent = iterations(z, x, y), child = iterations(z + 1, x * 2n, y * 2n)
+    const median = v => v.sort((a, b) => a - b)[v.length >> 1]
+    const gaps = []
+    // 親の 1 画素は子の 2×2 画素に重なる
+    for (let j = 0; j < 256; j += 5) for (let i = 0; i < 256; i += 5) {
+      const p = parent[j * 512 + i], c = [0, 1, 512, 513].map(k => child[j * 2 * 512 + i * 2 + k])
+      if (p >= 0 && c.every(v => v >= 0)) gaps.push(Math.abs(p - c.reduce((a, b) => a + b) / 4))
+    }
+    assert.ok(median(gaps) < 0.2, `z = ${z}: 差の中央値 ${median(gaps)}`)
+  }
+})
+
+test('発散する画素を、集合の内側と取り違えない', () => {
+  const z = 167, x = 58757351068642924095005207613771822989892533753779n, y = 99701460492310789478885011082656890447159027149313n
+  const values = iterations(z, x, y), inside = []
+  values.forEach((v, k) => { if (v < 0) inside.push(k) })
+  for (const k of inside.slice(0, 4)) {
+    assert.equal(exact(z, x, y, k % 512 + 0.5, (k >> 9) + 0.5), -1, `(${k % 512}, ${k >> 9}) は発散する`)
+  }
+})

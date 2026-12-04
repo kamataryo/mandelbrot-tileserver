@@ -1,65 +1,40 @@
-const MAX_TRIAL = 32;
-const OSCILATION_THREASHOLD = 2
-const RESOLUTION = 1
-const BASE_LENGTH = 4; // determin xy at zoom 0
+// tiles/{z}/{x}/{y}.png に応えるタイルサーバー。x と y は z が大きいと何百桁にもなる
+importScripts('./tile.js')
 
-const canvas = new OffscreenCanvas(256 * RESOLUTION, 256 * RESOLUTION)
-const context = canvas.getContext("2d");
+const MAX_ZOOM = 880 // これより深いと、画素の間隔が double の指数の範囲に収まらない
+const CACHE_SIZE = 200
 
-async function renderMandelbrot(tile_x, tile_y, tile_z) {
+self.addEventListener('install', () => self.skipWaiting())
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
+// 強制再読み込みされたページは管理下から外れるので、頼まれたら引き取る
+self.addEventListener('message', event => event.waitUntil(self.clients.claim()))
 
-    function scale (input, index) {
-        const length = BASE_LENGTH / 2 ** tile_z
-        const offset =  1 / 2 - (2 ** tile_z) / 2 + index
-        return length * (input / (256 * RESOLUTION - 1)) - (length / 2) + length * offset
-    }
-
-    for (let x = 0; x < 256 * RESOLUTION; x++) {
-    for (let y = 0; y < 256 * RESOLUTION; y++) {
-        let z_a = 0
-        let z_b = 0
-        let n = 0
-        for (n = 0; n < MAX_TRIAL; n++) {
-            const next_z_a = (z_a ** 2) - (z_b ** 2) + scale(x, tile_x)
-            const next_z_b = (2 * z_a * z_b) + scale(y, tile_y)
-            const abs = (z_a ** 2 + z_b ** 2) ** 0.5
-            if(abs > OSCILATION_THREASHOLD) {
-                break
-            } else {
-                z_a = next_z_a
-                z_b = next_z_b
-            }
-        }
-        if(n === MAX_TRIAL) {
-            context.fillStyle = 'rgb(255 , 255 , 255)';
-            context.fillRect(x,y,1,1);
-        } else {
-            const c = Math.round(255 * (MAX_TRIAL - n) / MAX_TRIAL)
-            context.fillStyle = `rgb(${c}, ${c}, ${c})`;
-            context.fillRect(x,y,1,1);
-        }
-        
-    }
+// Service Worker の中では Web Worker を起こせないので、開いているページのワーカーに計算を頼む
+async function render(clientId, z, x, y) {
+  const client = clientId && await self.clients.get(clientId)
+  if (!client) return tile(z, x, y) // タイルの URL を直接開いたとき
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = ({ data }) => resolve(data)
+    client.postMessage({ z, x, y }, [port2])
+  })
 }
 
-const blob = await canvas.convertToBlob({ type: "image/png" })
-.then(blob => blob.arrayBuffer())
-return blob
+const cache = new Map()
+async function cached(clientId, z, x, y) {
+  const key = `${z}/${x}/${y}`
+  // 計算の途中でページが閉じられると返事は来ないので、できあがったものだけを残す
+  const png = cache.get(key) ?? await render(clientId, z, x, y)
+  cache.delete(key) // 入れ直して、最近使った順に並べる
+  cache.set(key, png)
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value)
+  return png
 }
 
-self.addEventListener('install', function(event) {
-    // console.log(event)
-})
-
-self.addEventListener('fetch', function (event) {
-    const match = event.request.url.match(/([0-9]+)\/([0-9]+)\/([0-9]+)\.png$/)
-    if(match) {
-        const [,str_z,str_x,str_y] = match
-        const [x, y, z] = [str_x, str_y, str_z].map(value => parseInt(value, 10))
-        return event.respondWith(renderMandelbrot(x, y, z).then(blob => {
-            return new Response(blob)
-        }))
-    } else {
-        return fetch(event.request)
-    }
+self.addEventListener('fetch', event => {
+  const match = new URL(event.request.url).pathname.match(/\/tiles\/(\d{1,3})\/(\d{1,300})\/(\d{1,300})\.png$/)
+  if (!match) return
+  const z = Number(match[1]), x = BigInt(match[2]), y = BigInt(match[3]), size = 1n << BigInt(z)
+  if (z > MAX_ZOOM || x >= size || y >= size) return event.respondWith(new Response(null, { status: 404 }))
+  event.respondWith(cached(event.clientId, z, x, y).then(png => new Response(png, { headers: { 'Content-Type': 'image/png' } })))
 })
