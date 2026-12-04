@@ -11,7 +11,7 @@
     <meta property="og:site_name" content="Mandelbrot Map" /> 
     <meta property="og:image" content=" https://kamataryo.github.io/mandelbrot-tileserver/ogp.png" />
     <title>Mandelbrot Map</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.21.0/dist/maplibre-gl.css">
+    <link rel="stylesheet" href="./vendor/maplibre-gl-6.21.0/maplibre-gl.css">
     <style>
         html, body, #map {
             padding: 0;
@@ -35,10 +35,178 @@
         .download {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6.5' y='7.5' width='16' height='14' rx='2'/%3E%3Ccircle cx='11.25' cy='11.75' r='.75'/%3E%3Cpath d='m7 20 4-4 2.5 2.5L18 14l4.5 4.5'/%3E%3C/svg%3E");
         }
+        .record {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='9.5' width='12' height='10' rx='2'/%3E%3Cpath d='m17.5 13.5 6-3.5v9l-6-3.5'/%3E%3C/svg%3E");
+        }
+        .record.recording {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='%23e5252a'%3E%3Ccircle cx='14.5' cy='14.5' r='6.5'/%3E%3C/svg%3E");
+        }
+        dialog {
+            box-sizing: border-box;
+            width: min(600px, 100vw - 24px);
+            max-height: calc(100dvh - 24px);
+            padding: 20px;
+            border: 0;
+            border-radius: 12px;
+            color: #333;
+            font: 14px/1.4 system-ui, sans-serif;
+            accent-color: #e08600;
+        }
+        dialog:not([data-stage=settings]) .settings,
+        dialog:not([data-stage=rendering]) .rendering,
+        dialog:not([data-stage=result]) .result,
+        dialog:not([data-stage=error]) .error {
+            display: none;
+        }
+        dialog[data-stage=rendering] { /* 出来上がっていくコマが見えるよう、下に寄せる */
+            margin-bottom: 24px;
+        }
+        dialog[data-stage=rendering]::backdrop {
+            background: none;
+        }
+        dialog form {
+            display: grid;
+            gap: 16px;
+        }
+        .easings, .scope {
+            display: grid;
+            grid: repeat(4, auto) / auto-flow 1fr;
+            gap: 2px;
+        }
+        .scope {
+            grid: 44px / auto-flow 44px;
+        }
+        .easings label, .scope label {
+            position: relative;
+            aspect-ratio: 1;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        .easings input, .scope input {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .easings label:hover, .scope label:hover {
+            background: #eee;
+        }
+        .easings label:has(:checked), .scope label:has(:checked) {
+            background: #fa0;
+        }
+        .easings label:has(:focus-visible), .scope label:has(:focus-visible) {
+            outline: 2px solid #333;
+        }
+        dialog svg {
+            display: block;
+            fill: none;
+            stroke: #333;
+            stroke-width: 1.5;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+        .speed {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .speed input[type=range] {
+            flex: 1;
+            min-width: 0;
+        }
+        .speed output {
+            min-width: 4em;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+        .preview {
+            position: relative;
+            height: 40px;
+            border-radius: 6px;
+            overflow: hidden;
+            background: linear-gradient(#bbb, #bbb) center / 60% 2px no-repeat #f4f4f4;
+        }
+        .preview i, .ball {
+            position: absolute;
+            top: 50%;
+            border-radius: 50%;
+            translate: -50% -50%;
+        }
+        .preview i {
+            width: 6px;
+            height: 6px;
+            background: #999;
+        }
+        .ball {
+            width: 20px;
+            height: 20px;
+            background: #fa0;
+        }
+        dialog footer {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+        dialog button, dialog a {
+            padding: 8px 16px;
+            border: 0;
+            border-radius: 6px;
+            background: #eee;
+            color: inherit;
+            font: inherit;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        dialog .primary {
+            background: #fa0;
+            font-weight: 600;
+        }
+        dialog progress {
+            width: 100%;
+        }
+        dialog video {
+            width: 100%;
+            max-height: 70dvh;
+            border-radius: 6px;
+            background: #000;
+        }
+        @media (max-width: 520px) {
+            .easings {
+                grid: auto / repeat(8, 1fr);
+            }
+        }
     </style>
 </head>
 <body>
     <div id="map"></div>
+    <dialog aria-label="Movie">
+        <form method="dialog" class="settings">
+            <div class="easings" role="radiogroup" aria-label="Easing"></div>
+            <div class="speed">
+                <div class="scope" role="radiogroup" aria-label="Scope"></div>
+                <input type="range" name="speed" min="-2" max="4" step="0.1" value="0.6" aria-label="Speed">
+                <output name="duration"></output>
+            </div>
+            <div class="preview" aria-hidden="true"><div class="marks"></div><div class="ball"></div></div>
+            <footer><button>Cancel</button><button value="render" class="primary">Create</button></footer>
+        </form>
+        <form method="dialog" class="rendering">
+            <progress aria-label="Rendering"></progress>
+            <footer><button>Cancel</button></footer>
+        </form>
+        <form method="dialog" class="result">
+            <video controls autoplay loop muted playsinline></video>
+            <footer><button>Close</button><a class="primary">Download</a></footer>
+        </form>
+        <form method="dialog" class="error">
+            <div class="message" role="alert"></div>
+            <footer><button>Close</button></footer>
+        </form>
+    </dialog>
+    <script src="./movie.js"></script>
     <script>
         // MapLibre のタイルは z = 25 までしか扱えない。そこで、深くなったら今いる場所の周りを切り出し、
         // それを地図の全体とみなして z を小さく戻す。タイルの URL には、切り出す前の本当の z/x/y を使う
@@ -49,6 +217,7 @@
         let TILES = new URL('tiles/', location.href).href
 
         let map
+        let rendering = false // 動画を書き出している間は、movie.js が地図を動かす
         let root = { z: 0, x: 0n, y: 0n } // x, y は左上の、z + BLOCK におけるタイル番号
 
         const shift = (v, n) => n >= 0 ? v << BigInt(n) : v >> BigInt(-n)
@@ -73,12 +242,12 @@
         })
         const levels = () => [root.z ? BLOCK : 0, Math.min(24, MAX_TILE_ZOOM - root.z)]
         const draft = () => source(128, ...levels())
-        const full = () => source(512, Math.max(levels()[0], level() - 2), level()) // 傾けたとき、遠くは粗くてよい
+        const full = (z = level()) => source(512, Math.max(levels()[0], z - 2), z) // 傾けたとき、遠くは粗くてよい
         const dem = () => ({ ...source('256&dem=1', ...levels()), type: 'raster-dem', tileSize: 1024, encoding: 'custom', redFactor: 1, greenFactor: 1 / 256, blueFactor: 1 / 65536, baseShift: 0 })
         const layer = id => ({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } })
-        const level = () => { // MapLibre が今のズームで使うタイルの z
+        const level = (zoom = map.getZoom()) => { // MapLibre がそのズームで使うタイルの z
             const [min, max] = levels()
-            return Math.min(max, Math.max(min, Math.round(map.getZoom() + 1)))
+            return Math.min(max, Math.max(min, Math.round(zoom + 1)))
         }
         const zoomRange = () => [root.z ? BLOCK : 0, Math.min(22, MAX_TILE_ZOOM - root.z - 1)]
 
@@ -91,7 +260,14 @@
             return { zoom: root.z + map.getZoom(), x, y }
         }
 
-        function locate({ zoom, x, y, ...angles }) { // 位置に合わせて切り出す範囲を選び、その中での中心とズームを返す
+        function project({ zoom, x, y, ...angles }) { // 今の切り出しの中での、中心とズーム
+            const { z } = root, unit = Number(BITS) - z - BLOCK
+            const [fx, fy] = [[x, root.x], [y, root.y]].map(([v, c]) => Number(v - shift(c, unit) >> BITS - BigInt(z) - 52n) / 2 ** 52)
+            return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z, ...angles }
+        }
+
+        function locate(position) { // 位置に合わせて切り出す範囲を選び、その中での中心とズームを返す
+            const { zoom, x, y } = position
             const z = zoom <= 18 ? 0 : Math.floor(zoom) - HOME
             const unit = Number(BITS) - z - BLOCK, last = (1n << BigInt(z + BLOCK)) - (1n << BigInt(BLOCK))
             const corner = v => {
@@ -99,8 +275,7 @@
                 return c < 0n ? 0n : c > last ? last : c
             }
             root = { z, x: corner(x), y: corner(y) }
-            const [fx, fy] = [[x, root.x], [y, root.y]].map(([v, c]) => Number(v - shift(c, unit) >> BITS - BigInt(z) - 52n) / 2 ** 52)
-            return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z, ...angles }
+            return project(position)
         }
 
         // ---- 計算待ちのタイル ----
@@ -127,7 +302,7 @@
             cancel(job => job.size === 512)
         }
         const showFull = () => {
-            if (map.getSource('full')?.maxzoom === level()) return
+            if (rendering || map.getSource('full')?.maxzoom === level()) return
             hideFull()
             addSource('full', full())
         }
@@ -196,7 +371,7 @@
                 ground += (mean - ground) * rate
                 spread *= (target / spread) ** rate
             }
-            if (map.isSourceLoaded('dem')) rise = Math.min(1, rise + 0.05)
+            if (map.isSourceLoaded('dem')) rise = rendering ? 1 : Math.min(1, rise + 0.05)
             terrain.exaggeration = terrain.coverage.exaggeration = Math.max(1e-9,
                 40075016 * cos / 512 / 2 ** map.getZoom() * height * RELIEF / spread * Math.min(1, map.getPitch() / 30) * rise)
             terrain.resetElevationCache()
@@ -243,11 +418,9 @@
             map.triggerRepaint()
         }
 
-        function needsSwitch() {
-            const zoom = map.getZoom()
+        function needsSwitch(zoom = map.getZoom(), { lng, lat } = map.getCenter()) {
             if (zoom > 18 && root.z + zoom < MAX_TILE_ZOOM - 4) return true
             if (!root.z) return false
-            const { lng, lat } = map.getCenter()
             return zoom < 8 || Math.abs(lng) > 90 || Math.abs(lat) > 66
         }
 
@@ -265,12 +438,19 @@
             })
             map.triggerRepaint()
         }
-        const downloadControl = {
+        const captureControl = {
             onAdd() {
                 const group = document.createElement('div')
                 group.className = 'maplibregl-ctrl maplibregl-ctrl-group'
                 group.innerHTML = '<button type="button" title="Download PNG" aria-label="Download PNG"><span class="maplibregl-ctrl-icon download"></span></button>'
                 group.firstChild.addEventListener('click', download)
+                if (window.VideoEncoder) {
+                    const record = group.appendChild(document.createElement('button'))
+                    record.type = 'button'
+                    record.title = record.ariaLabel = 'Record'
+                    record.innerHTML = '<span class="maplibregl-ctrl-icon record"></span>'
+                    record.addEventListener('click', toggleRecording)
+                }
                 return group
             },
         }
@@ -283,9 +463,10 @@
             const angles = [map.getBearing(), map.getPitch()].map(v => Number(v.toFixed(1)))
             history.replaceState(null, '', '#' + [z, px, py, ...angles.some(Boolean) ? angles : []].join('/'))
             document.title = `Mandelbrot Map z${Math.round(zoom)}`
+            track()
         }
-        function load() {
-            const match = location.hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})(?:\/(-?\d{1,3}(?:\.\d+)?)\/(\d{1,2}(?:\.\d+)?))?$/)
+        function load(hash = location.hash) {
+            const match = hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})(?:\/(-?\d{1,3}(?:\.\d+)?)\/(\d{1,2}(?:\.\d+)?))?$/)
             if (!match) return { zoom: 1, x: 1n << BITS - 1n, y: 1n << BITS - 1n, bearing: 0, pitch: 0 }
             const zoom = Math.min(Number(match[1]), MAX_TILE_ZOOM - 1), bits = BITS - BigInt(Math.floor(match[1]) + 12)
             const [x, y] = match.slice(2, 4).map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
@@ -325,7 +506,7 @@
         }
 
         async function start() {
-            const library = import('https://cdn.jsdelivr.net/npm/maplibre-gl@6.21.0/dist/maplibre-gl.mjs')
+            const library = import('./vendor/maplibre-gl-6.21.0/maplibre-gl.mjs')
 
             // 頼まれたタイルを手分けして計算する。結果はポートから直接返る
             const free = []
@@ -360,21 +541,22 @@
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
             map = new maplibregl.Map({
                 container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
-                style: { version: 8, sources: { draft: draft() }, layers: [layer('draft')] },
+                fadeDuration: 0,
+                style: { version: 8, transition: { duration: 0 }, sources: { draft: draft() }, layers: [layer('draft')] },
             })
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
-            map.addControl(downloadControl)
+            map.addControl(captureControl)
             map.getContainer().append(cover)
             cover.hidden = true
             map.on('moveend', () => {
-                if (!map.getSource('draft')) return // 付け替えの途中
+                if (rendering || !map.getSource('draft')) return // 付け替えの途中
                 save()
                 if (needsSwitch()) switchRoot()
                 else showFull()
             })
             map.on('zoom', () => {
                 const source = map.getSource('full')
-                if (source && source.maxzoom !== level()) hideFull()
+                if (!rendering && source && source.maxzoom !== level()) hideFull()
             })
             map.on('pitch', () => {
                 if (!map.getSource('draft')) return // 付け替えの途中
@@ -384,7 +566,7 @@
                 }
                 else if (!map.terrain) showRelief()
             })
-            map.on('render', adjustRelief)
+            map.on('render', () => rendering || adjustRelief())
             map.once('load', () => {
                 showFull()
                 if (map.getPitch()) showRelief()
@@ -399,6 +581,7 @@
             addEventListener('hashchange', () => {
                 rise = 0
                 jump(load())
+                track()
             })
         }
         start()
