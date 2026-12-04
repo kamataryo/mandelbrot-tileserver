@@ -7,7 +7,13 @@ import vm from 'node:vm'
 // Web Worker の importScripts の代わり
 globalThis.importScripts = file => vm.runInThisContext(readFileSync(new URL(file, new URL('./docs/', import.meta.url)), 'utf8'))
 importScripts('./tile.js')
-const { iterations } = globalThis
+const iterations = (z, x, y, size = 512) => {
+  const steps = globalThis.iterations(z, x, y, size)
+  for (;;) {
+    const { done, value } = steps.next()
+    if (done) return value
+  }
+}
 
 // 定義どおりに BigInt で反復する。px, py はタイルの左上からの画素数
 function exact(z, x, y, px, py) {
@@ -58,6 +64,15 @@ test('上下のズームのタイルがつながる', () => {
     }
     assert.ok(median(gaps) < 0.2, `z = ${z}: 差の中央値 ${median(gaps)}`)
   }
+})
+
+test('下書きは、細かいタイルを間引いた絵になる', () => {
+  const [x, y] = around(70), small = iterations(70, x, y, 128), large = iterations(70, x, y, 512), gaps = []
+  small.forEach((v, k) => {
+    const i = k % 128 * 4, j = (k >> 7) * 4, w = [large[(j + 1) * 512 + i + 1], large[(j + 2) * 512 + i + 2]]
+    if (v >= 0 && w.every(a => a >= 0)) gaps.push(Math.abs(v - (w[0] + w[1]) / 2))
+  })
+  assert.ok(gaps.sort((a, b) => a - b)[gaps.length >> 1] < 0.2)
 })
 
 test('発散する画素を、集合の内側と取り違えない', () => {

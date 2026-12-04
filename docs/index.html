@@ -11,6 +11,7 @@
     <meta property="og:site_name" content="Mandelbrot Map" /> 
     <meta property="og:image" content=" https://kamataryo.github.io/mandelbrot-tileserver/ogp.png" />
     <title>Mandelbrot Map</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.21.0/dist/maplibre-gl.css">
     <style>
         html, body, #map {
             padding: 0;
@@ -31,11 +32,13 @@
         .cover[hidden] {
             display: none;
         }
+        .download {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.5 7.5v9m-4-4 4 4 4-4M8.5 18v3.5h12V18'/%3E%3C/svg%3E");
+        }
     </style>
 </head>
 <body>
     <div id="map"></div>
-    <script src="https://cdn.geolonia.com/v1/embed?geolonia-api-key=YOUR-API-KEY"></script>
     <script>
         // MapLibre のタイルは z = 25 までしか扱えない。そこで、深くなったら今いる場所の周りを切り出し、
         // それを地図の全体とみなして z を小さく戻す。タイルの URL には、切り出す前の本当の z/x/y を使う
@@ -51,21 +54,31 @@
         const shift = (v, n) => n >= 0 ? v << BigInt(n) : v >> BigInt(-n)
 
         const transformRequest = url => {
-            const match = url.startsWith(TILES) && url.slice(TILES.length).match(/^(\d+),(\d+),(\d+)\/(\d+)\/(\d+)\/(\d+)\.png$/)
+            const match = url.startsWith(TILES) && url.slice(TILES.length).match(/^(\d+),(\d+),(\d+)\/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)$/)
             if (!match) return { url }
-            const [rootZ, rootX, rootY, z, x, y] = match.slice(1).map(BigInt)
+            const [rootZ, rootX, rootY, z, x, y, size] = match.slice(1).map(BigInt)
             const at = (corner, i) => shift(corner, Number(z) - BLOCK) + i
-            return { url: `${TILES}${rootZ + z}/${at(rootX, x)}/${at(rootY, y)}.png` }
+            return { url: `${TILES}${rootZ + z}/${at(rootX, x)}/${at(rootY, y)}.png?size=${size}` }
         }
 
-        const source = () => ({
+        // 粗い下書き（draft）を全体に敷き、その上に細かいタイル（full）を重ねる。
+        // full は今のズームの段だけのソースで、段が変わったら外し、動きが止まったら作り直す。
+        // 動いている間に通り過ぎるだけの段を細かく計算しないためと、引き伸ばした古いタイルが下書きを隠さないため
+        const source = (size, minzoom, maxzoom) => ({
             type: 'raster',
-            tiles: [`${TILES}${root.z},${root.x},${root.y}/{z}/{x}/{y}.png`],
+            tiles: [`${TILES}${root.z},${root.x},${root.y}/{z}/{x}/{y}.png?size=${size}`],
             tileSize: 256,
-            minzoom: root.z ? BLOCK : 0,
-            maxzoom: Math.min(24, MAX_TILE_ZOOM - root.z),
+            minzoom,
+            maxzoom,
         })
-        const layer = { id: 'mandelbrot', type: 'raster', source: 'mandelbrot', paint: { 'raster-fade-duration': 0 } }
+        const levels = () => [root.z ? BLOCK : 0, Math.min(24, MAX_TILE_ZOOM - root.z)]
+        const draft = () => source(128, ...levels())
+        const full = () => source(512, level(), level())
+        const layer = id => ({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } })
+        const level = () => { // MapLibre が今のズームで使うタイルの z
+            const [min, max] = levels()
+            return Math.min(max, Math.max(min, Math.round(map.getZoom() + 1)))
+        }
         const zoomRange = () => [root.z ? BLOCK : 0, Math.min(22, MAX_TILE_ZOOM - root.z - 1)]
 
         // ---- 地図の中心と、本当の位置の変換 ----
@@ -89,22 +102,52 @@
             return { center: [fx * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * fy))) * 180 / Math.PI], zoom: zoom - z }
         }
 
+        // ---- 計算待ちのタイル ----
+        const jobs = [], running = new Map()
+        const cancel = isUnused => {
+            for (const job of jobs.filter(isUnused)) {
+                jobs.splice(jobs.indexOf(job), 1)
+                job.port.postMessage(null)
+            }
+            for (const [worker, job] of running) if (isUnused(job)) worker.postMessage('cancel')
+        }
+
+        const removeSource = id => {
+            if (!map.getSource(id)) return
+            map.removeLayer(id)
+            map.removeSource(id)
+        }
+        const addSource = (id, options) => {
+            map.addSource(id, options)
+            map.addLayer(layer(id))
+        }
+        const hideFull = () => {
+            removeSource('full')
+            cancel(job => job.size === 512)
+        }
+        const showFull = () => {
+            if (map.getSource('full')?.minzoom === level()) return
+            hideFull()
+            addSource('full', full())
+        }
+
         // ---- 付け替え ----
         const cover = document.createElement('canvas') // タイルを読み直す間、直前の絵を重ねておく
         cover.className = 'cover'
 
         function jump(position) {
             const camera = locate(position)
-            map.removeLayer('mandelbrot')
-            map.removeSource('mandelbrot')
+            removeSource('full')
+            removeSource('draft')
+            cancel(() => true)
             map.setMinZoom(0)
             map.setMaxZoom(24)
             map.jumpTo(camera)
             const [min, max] = zoomRange()
             map.setMinZoom(min)
             map.setMaxZoom(max)
-            map.addSource('mandelbrot', source())
-            map.addLayer(layer)
+            addSource('draft', draft())
+            showFull()
         }
 
         function switchRoot() {
@@ -115,7 +158,12 @@
                 cover.getContext('2d').drawImage(canvas, 0, 0)
                 cover.hidden = false
                 jump(getPosition())
-                map.once('idle', () => { cover.hidden = true })
+                const uncover = () => {
+                    if (!map.isSourceLoaded('draft')) return
+                    map.off('render', uncover)
+                    cover.hidden = true
+                }
+                map.on('render', uncover)
             })
             map.triggerRepaint()
         }
@@ -126,6 +174,30 @@
             if (!root.z) return false
             const { lng, lat } = map.getCenter()
             return zoom < 8 || Math.abs(lng) > 90 || Math.abs(lat) > 66
+        }
+
+        // ---- 今見えている絵を PNG で保存するボタン ----
+        function download() {
+            map.once('render', () => { // WebGL の絵は、描いた直後でないと読み出せない
+                const link = document.createElement('a')
+                link.download = `mandelbrot-z${getPosition().zoom.toFixed(2)}.png`
+                const canvas = cover.hidden ? map.getCanvas() : cover
+                canvas.toBlob(blob => {
+                    link.href = URL.createObjectURL(blob)
+                    link.click()
+                    setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+                })
+            })
+            map.triggerRepaint()
+        }
+        const downloadControl = {
+            onAdd() {
+                const group = document.createElement('div')
+                group.className = 'maplibregl-ctrl maplibregl-ctrl-group'
+                group.innerHTML = '<button type="button" title="Download PNG" aria-label="Download PNG"><span class="maplibregl-ctrl-icon download"></span></button>'
+                group.firstChild.addEventListener('click', download)
+                return group
+            },
         }
 
         // ---- URL ----
@@ -145,36 +217,74 @@
         }
 
         async function start() {
+            const library = import('https://cdn.jsdelivr.net/npm/maplibre-gl@6.21.0/dist/maplibre-gl.mjs')
+
             // Service Worker から頼まれたタイルを、手分けして計算する。結果はポートから直接返る
-            const workers = Array.from({ length: navigator.hardwareConcurrency || 4 }, () => new Worker('./tile.js'))
-            let next = 0
-            navigator.serviceWorker.addEventListener('message', ({ data, ports }) => workers[next++ % workers.length].postMessage(data, ports))
+            const free = []
+            const assign = () => {
+                while (jobs.length && free.length) {
+                    const next = Math.max(0, jobs.findIndex(job => job.size < 512)) // 下書きを先に
+                    const [{ port, ...job }] = jobs.splice(next, 1), worker = free.pop()
+                    running.set(worker, job)
+                    worker.postMessage(job, [port])
+                }
+            }
+            for (let i = 0; i < (navigator.hardwareConcurrency || 4); i++) {
+                const worker = new Worker('./tile.js')
+                worker.onmessage = () => {
+                    running.delete(worker)
+                    free.push(worker)
+                    assign()
+                }
+                free.push(worker)
+            }
+            navigator.serviceWorker.addEventListener('message', ({ data, ports: [port] }) => {
+                jobs.push({ ...data, port })
+                assign()
+            })
             navigator.serviceWorker.startMessages()
 
-            // 古い版が残っていれば、新しい版に入れ替わるのを待つ
             const registration = await navigator.serviceWorker.register('./sw.js')
-            await registration.update().catch(() => {}) // オフラインなら今の版を使う
-            const worker = registration.installing ?? registration.waiting ?? registration.active
-            while (!['activated', 'redundant'].includes(worker.state)) {
-                await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
+            const ready = async () => { // 古い版が残っていれば、新しい版に入れ替わるのを待つ
+                await registration.update().catch(() => {}) // オフラインなら今の版を使う
+                const worker = registration.installing ?? registration.waiting ?? registration.active
+                while (!['activated', 'redundant'].includes(worker.state)) {
+                    await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
+                }
             }
-            if (navigator.serviceWorker.controller !== registration.active) {
-                await new Promise(resolve => {
-                    navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
-                    registration.active.postMessage('claim')
-                })
+            await Promise.race([ready(), new Promise(resolve => setTimeout(resolve, 3000))])
+            while (!navigator.serviceWorker.controller) { // 初回と、強制再読み込みのあと
+                (await navigator.serviceWorker.ready).active.postMessage('claim')
+                await new Promise(resolve => setTimeout(resolve, 50))
             }
 
+            const maplibregl = await library
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
-            map = new window.geolonia.Map({
-                container: '#map', transformRequest, minZoom, maxZoom, ...camera,
-                style: { version: 8, sources: { mandelbrot: source() }, layers: [layer] },
+            map = new maplibregl.Map({
+                container: 'map', transformRequest, minZoom, maxZoom, ...camera,
+                style: { version: 8, sources: { draft: draft() }, layers: [layer('draft')] },
             })
+            map.addControl(new maplibregl.NavigationControl())
+            map.addControl(downloadControl)
             map.getContainer().append(cover)
             cover.hidden = true
             map.on('moveend', () => {
+                if (!map.getSource('draft')) return // 付け替えの途中
                 save()
                 if (needsSwitch()) switchRoot()
+                else showFull()
+            })
+            map.on('zoom', () => {
+                const source = map.getSource('full')
+                if (source && source.minzoom !== level()) hideFull()
+            })
+            map.once('load', showFull)
+            // 地図が動いて要らなくなったタイルは計算しない
+            map.on('sourcedataabort', ({ coord, source }) => {
+                if (!coord || !source) return
+                const { z, x, y } = coord.canonical
+                const { url } = transformRequest(source.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y))
+                cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}`)
             })
             addEventListener('hashchange', () => jump(load()))
         }
