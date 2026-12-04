@@ -13,27 +13,28 @@ const MIN_ITER = 1024, MAX_ITER = 2 ** 20
  * @param {number} z
  * @param {bigint} x z が大きいと double では表せない
  * @param {bigint} y
- * @param {number} size 一辺の画素数。PART の倍数
+ * @param {number} size 一辺の画素数
+ * @param {number} margin タイルの外側にも、この画素数だけ広げて計算する。広げたあとの一辺は PART の倍数
  */
-function* iterations(z, x, y, size) {
+function* iterations(z, x, y, size, margin = 0) {
   const bits = Math.ceil((z + 9 + 64) / 32) * 32
   const length = BigInt(WORLD) << BigInt(bits - z), origin = BigInt(WORLD / 2) << BigInt(bits)
   const cx = x * length - origin + length / 2n, cy = y * length - origin + length / 2n
-  const spacing = WORLD * 2 ** -z / size, radius = size * Math.SQRT1_2 * spacing
+  const spacing = WORLD * 2 ** -z / size, side = size + margin * 2, radius = side * Math.SQRT1_2 * spacing
 
   const parts = []
-  for (let j = 0; j < size; j += PART) {
-    for (let i = 0; i < size; i += PART) {
+  for (let j = 0; j < side; j += PART) {
+    for (let i = 0; i < side; i += PART) {
       parts.push({
         left: i, top: j, values: new Float32Array(PART * PART).fill(NaN), width: PART, height: PART, spacing,
-        x: (i + 0.5 - size / 2) * spacing, y: (j + 0.5 - size / 2) * spacing,
+        x: (i + 0.5 - side / 2) * spacing, y: (j + 0.5 - side / 2) * spacing,
       })
     }
   }
 
   // 8 画素おきに計算して、反復の上限が足りているかを先に確かめる。浅いうちは上限をむやみに上げても絵は変わらない
   const limit = Math.min(MAX_ITER, MIN_ITER * 2 ** (z / 3))
-  const outline = { x: parts[0].x, y: parts[0].y, size, spacing }
+  const outline = { x: parts[0].x, y: parts[0].y, size: side, spacing }
   let max = MIN_ITER, ref, table
   for (;; max *= 4) {
     yield
@@ -43,7 +44,7 @@ function* iterations(z, x, y, size) {
     }
     if (isSolid(ref, table, { ...outline, step: 16, max })) {
       if (max < limit) continue
-      if (isSolid(ref, table, { ...outline, step: 1, max })) return new Float32Array(size * size).fill(-max)
+      if (isSolid(ref, table, { ...outline, step: 1, max })) return new Float32Array(side * side).fill(-max)
     }
     let count = 0, inside = 0, late = 0
     for (const part of parts) {
@@ -60,11 +61,11 @@ function* iterations(z, x, y, size) {
     if (max >= limit || inside === 0 || (inside < count && late <= count / 200)) break
   }
 
-  const result = new Float32Array(size * size)
+  const result = new Float32Array(side * side)
   for (const part of parts) {
     yield
     renderTile(ref, table, { ...part, step: 1, max })
-    for (let j = 0; j < PART; j++) result.set(part.values.subarray(j * PART, (j + 1) * PART), (part.top + j) * size + part.left)
+    for (let j = 0; j < PART; j++) result.set(part.values.subarray(j * PART, (j + 1) * PART), (part.top + j) * side + part.left)
   }
   return result
 }
@@ -82,6 +83,63 @@ const PALETTE = (() => {
 // 平方根にすると、浅い場所の数回の差も、深い場所の数千回の差も見分けられる
 const color = v => v < 0 ? 0xff000000 : PALETTE[Math.sqrt(v) * 0.2 * 4096 & 4095]
 
+// ---- 地形にするときの高さ ----
+// 反復数が 2 倍になるごとに 1 上がる。集合の縁では反復数が画素ごとに激しく変わって針の山になるので、
+// ぼかして大まかな起伏だけにする。隣のタイルと段差ができないよう、MARGIN だけ外側まで計算しておく
+const MARGIN = 32, BLUR = 3
+
+function* heights(z, x, y, size) {
+  const side = size + MARGIN * 2, values = yield* iterations(z, x, y, size, MARGIN)
+  if (values.every(v => v < 0)) { // 内側だけのタイルは、上の段のタイルの 4 分の 1 を引き伸ばす
+    if (z === 0) return new Float32Array(size * size)
+    const parent = yield* heights(z - 1, x >> 1n, y >> 1n, size), left = Number(x & 1n) * size, top = Number(y & 1n) * size
+    return parent.map((_, k) => parent[(top + (k / size | 0) >> 1) * size + (left + k % size >> 1)])
+  }
+  let h = values.map(v => v < 0 ? NaN : Math.log2(v + 2))
+  fill(h, side)
+  for (let i = 0; i < 6; i++) h = blur(h, side) // 縦と横を 3 回ずつ
+  return Float32Array.from({ length: size * size }, (_, k) => h[((k / size | 0) + MARGIN) * side + k % size + MARGIN])
+}
+
+// 集合の内側には反復数がないので、いちばん近い岸の高さで埋める
+function fill(h, side) {
+  const far = new Float32Array(h.length).map((_, k) => h[k] >= 0 ? 0 : Infinity)
+  const pull = (k, from, distance) => {
+    if (far[from] + distance < far[k]) {
+      far[k] = far[from] + distance
+      h[k] = h[from]
+    }
+  }
+  for (const d of [1, -1]) { // 左上から右下へ、そのあと右下から左上へ
+    for (let n = 0; n < h.length; n++) {
+      const k = d > 0 ? n : h.length - 1 - n, i = k % side, start = d > 0 ? 0 : side - 1
+      if (i !== start) pull(k, k - d, 1)
+      if (n < side) continue
+      pull(k, k - d * side, 1)
+      if (i !== start) pull(k, k - d * side - d, Math.SQRT2)
+      if (i !== side - 1 - start) pull(k, k - d * side + d, Math.SQRT2)
+    }
+  }
+}
+
+// 横に平均して、縦横を入れ替える
+function blur(h, side) {
+  const result = new Float32Array(h.length)
+  for (let j = 0; j < side; j++) {
+    const at = i => h[j * side + Math.min(side - 1, Math.max(0, i))]
+    let sum = 0
+    for (let i = -BLUR; i <= BLUR; i++) sum += at(i)
+    for (let i = 0; i < side; i++) {
+      result[i * side + j] = sum / (2 * BLUR + 1)
+      sum += at(i + BLUR + 1) - at(i - BLUR)
+    }
+  }
+  return result
+}
+
+// 高さ = R + G / 256 + B / 65536
+const elevation = h => (255 << 24 | (h * 65536 & 255) << 16 | (h * 256 & 255) << 8 | h) >>> 0
+
 // 溜まっているメッセージを受け取る隙を作る（setTimeout は最短でも 4ms かかる）
 const { port1: tick, port2: tock } = new MessageChannel()
 const breathe = () => new Promise(resolve => {
@@ -90,15 +148,15 @@ const breathe = () => new Promise(resolve => {
 })
 
 /** PNG の ArrayBuffer。途中で isCancelled() が true になったら null */
-async function tile({ z, x, y, size }, isCancelled = () => false) {
-  const steps = iterations(z, x, y, size)
+async function tile({ z, x, y, size, dem }, isCancelled = () => false) {
+  const steps = dem ? heights(z, x, y, size) : iterations(z, x, y, size)
   let step
   while (!(step = steps.next()).done) {
     await breathe()
     if (isCancelled()) return null
   }
   const image = new ImageData(size, size)
-  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, color))
+  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, dem ? elevation : color))
   const canvas = new OffscreenCanvas(size, size)
   canvas.getContext('2d').putImageData(image, 0, 0)
   return (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()

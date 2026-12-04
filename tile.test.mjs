@@ -7,13 +7,14 @@ import vm from 'node:vm'
 // Web Worker の importScripts の代わり
 globalThis.importScripts = file => vm.runInThisContext(readFileSync(new URL(file, new URL('./docs/', import.meta.url)), 'utf8'))
 importScripts('./tile.js')
-const iterations = (z, x, y, size = 512) => {
-  const steps = globalThis.iterations(z, x, y, size)
+const finish = steps => {
   for (;;) {
     const { done, value } = steps.next()
     if (done) return value
   }
 }
+const iterations = (z, x, y, size = 512) => finish(globalThis.iterations(z, x, y, size))
+const heights = (z, x, y) => finish(globalThis.heights(z, x, y, 256))
 
 // 定義どおりに BigInt で反復する。px, py はタイルの左上からの画素数
 function exact(z, x, y, px, py) {
@@ -82,4 +83,18 @@ test('発散する画素を、集合の内側と取り違えない', () => {
   for (const k of inside.slice(0, 4)) {
     assert.equal(exact(z, x, y, k % 512 + 0.5, (k >> 9) + 0.5), -1, `(${k % 512}, ${k >> 9}) は発散する`)
   }
+})
+
+test('隣り合う標高タイルの境目に段差がない', () => {
+  for (const z of [5, 70]) {
+    const [x, y] = around(z), left = heights(z, x - 1n, y), right = heights(z, x, y)
+    const gap = (a, i, b, j) => Math.max(...Array.from({ length: 256 }, (_, row) => Math.abs(a[row * 256 + i] - b[row * 256 + j])))
+    const inside = gap(left, 254, left, 255)
+    assert.ok(gap(left, 255, right, 0) < inside * 1.5, `z = ${z}: 境目 ${gap(left, 255, right, 0)}、タイルの中 ${inside}`)
+  }
+})
+
+test('集合の内側だけの標高タイルにも、岸に近い高さが入る', () => {
+  const h = heights(8, 128n, 128n) // c = 0 のあたり
+  assert.ok(h.every(v => v > 1 && v < 21), `${Math.min(...h)} 〜 ${Math.max(...h)}`)
 })

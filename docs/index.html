@@ -33,7 +33,7 @@
             display: none;
         }
         .download {
-            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.5 7.5v9m-4-4 4 4 4-4M8.5 18v3.5h12V18'/%3E%3C/svg%3E");
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6.5' y='7.5' width='16' height='14' rx='2'/%3E%3Ccircle cx='11.25' cy='11.75' r='.75'/%3E%3Cpath d='m7 20 4-4 2.5 2.5L18 14l4.5 4.5'/%3E%3C/svg%3E");
         }
     </style>
 </head>
@@ -54,11 +54,11 @@
         const shift = (v, n) => n >= 0 ? v << BigInt(n) : v >> BigInt(-n)
 
         const transformRequest = url => {
-            const match = url.startsWith(TILES) && url.slice(TILES.length).match(/^(\d+),(\d+),(\d+)\/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)$/)
+            const match = url.startsWith(TILES) && url.slice(TILES.length).match(/^(\d+),(\d+),(\d+)\/(\d+)\/(\d+)\/(\d+)\.png(\?.*)$/)
             if (!match) return { url }
-            const [rootZ, rootX, rootY, z, x, y, size] = match.slice(1).map(BigInt)
+            const [rootZ, rootX, rootY, z, x, y] = match.slice(1, 7).map(BigInt)
             const at = (corner, i) => shift(corner, Number(z) - BLOCK) + i
-            return { url: `${TILES}${rootZ + z}/${at(rootX, x)}/${at(rootY, y)}.png?size=${size}` }
+            return { url: `${TILES}${rootZ + z}/${at(rootX, x)}/${at(rootY, y)}.png${match[7]}` }
         }
 
         // 粗い下書き（draft）を全体に敷き、その上に細かいタイル（full）を重ねる。
@@ -73,7 +73,8 @@
         })
         const levels = () => [root.z ? BLOCK : 0, Math.min(24, MAX_TILE_ZOOM - root.z)]
         const draft = () => source(128, ...levels())
-        const full = () => source(512, level(), level())
+        const full = () => source(512, Math.max(levels()[0], level() - 2), level()) // 傾けたとき、遠くは粗くてよい
+        const dem = () => ({ ...source('256&dem=1', ...levels()), type: 'raster-dem', tileSize: 1024, encoding: 'custom', redFactor: 1, greenFactor: 1 / 256, blueFactor: 1 / 65536, baseShift: 0 })
         const layer = id => ({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } })
         const level = () => { // MapLibre が今のズームで使うタイルの z
             const [min, max] = levels()
@@ -114,7 +115,7 @@
 
         const removeSource = id => {
             if (!map.getSource(id)) return
-            map.removeLayer(id)
+            if (map.getLayer(id)) map.removeLayer(id)
             map.removeSource(id)
         }
         const addSource = (id, options) => {
@@ -126,9 +127,81 @@
             cancel(job => job.size === 512)
         }
         const showFull = () => {
-            if (map.getSource('full')?.minzoom === level()) return
+            if (map.getSource('full')?.maxzoom === level()) return
             hideFull()
             addSource('full', full())
+        }
+
+        // ---- 傾けたときだけ、反復数を高さにして立体にする ----
+        const RELIEF = 0.2 // 見えている範囲の起伏を、画面の高さの何倍にするか
+        let rise = 0 // 標高タイルが届いたら 0 から 1 まで上げる
+        let ground = 0, spread = 1 // 見えている範囲の高さの平均と、ばらつき
+        let demLevel // 使う標高タイルの z。手前と奥で違うと段差ができるので、画面全体で揃える
+        const toDemLevel = zoom => Math.max(levels()[0], Math.min(levels()[1], Math.floor(zoom)))
+
+        // 反復数の高さは場所やズームで桁が違うので、画面に合わせて変え続ける必要がある。
+        // MapLibre にその機能はないため、ここだけ内部（6.21.0）に手を入れる
+        function showRelief() {
+            demLevel = toDemLevel(map.getZoom() - 2)
+            map.addSource('dem', dem())
+            map.setTerrain({ source: 'dem', exaggeration: 1 })
+            const tiles = map.terrain.tileManager, { getSourceTile } = tiles
+            map.getSource('dem').calculateTileZoom = toDemLevel
+            tiles._getSourceZoom = ({ canonical }) => Math.min(canonical.z, demLevel)
+            tiles.tileSize = 512
+            // 高さ ground のところが地図の面（標高 0）に来るようにする。標高が読まれるときは必ずここを通る
+            tiles.getSourceTile = (...args) => {
+                const tile = getSourceTile.apply(tiles, args), data = tile?.dem
+                if (data) {
+                    data.min -= ground - data.baseShift
+                    data.max -= ground - data.baseShift
+                    data.baseShift = ground
+                }
+                return tile
+            }
+            adjustRelief()
+        }
+        function hideRelief() {
+            if (!map.getSource('dem')) return
+            map.setTerrain(null)
+            map.removeSource('dem')
+        }
+
+        // どこを見ても同じくらいの起伏になるよう、見えている範囲に合わせて倍率と ground を変え続ける
+        function adjustRelief() {
+            const { terrain } = map
+            if (!terrain) return
+            demLevel = toDemLevel(map.getZoom() - 2) // 標高タイルは 2048px を覆う
+            const { lng, lat } = map.getCenter(), height = map.getContainer().clientHeight
+            const step = height * 0.2 * 360 / 512 / 2 ** map.getZoom(), cos = Math.cos(lat * Math.PI / 180)
+            const samples = [] // 画面の真ん中あたりの高さ
+            let top = -Infinity // カメラの足元まで含めた、いちばん高いところ
+            for (let i = -7; i <= 7; i++) {
+                for (let j = -7; j <= 7; j++) {
+                    const point = map.getCenter()
+                    point.lng += i * step
+                    point.lat = Math.max(-85, Math.min(85, lat + j * step * cos))
+                    const h = terrain.getElevationForLngLatZoom(point, demLevel)
+                    if (!h) continue // まだ届いていない
+                    top = Math.max(top, h / terrain.exaggeration + ground)
+                    if (Math.max(Math.abs(i), Math.abs(j)) <= 2) samples.push(h / terrain.exaggeration + ground)
+                }
+            }
+            const before = [terrain.exaggeration, ground]
+            if (samples.length) {
+                const average = values => values.reduce((a, b) => a + b) / values.length
+                const mean = average(samples), deviation = Math.sqrt(average(samples.map(h => (h - mean) ** 2)))
+                const target = Math.max(0.005, deviation * 4, (top - mean) * RELIEF / 0.5) // 山がカメラより高くならないようにする
+                const rate = rise ? 0.1 : 1
+                ground += (mean - ground) * rate
+                spread *= (target / spread) ** rate
+            }
+            if (map.isSourceLoaded('dem')) rise = Math.min(1, rise + 0.05)
+            terrain.exaggeration = terrain.coverage.exaggeration = Math.max(1e-9,
+                40075016 * cos / 512 / 2 ** map.getZoom() * height * RELIEF / spread * Math.min(1, map.getPitch() / 30) * rise)
+            terrain.resetElevationCache()
+            // 起伏が変わると見える範囲も変わるので、タイルを選び直させる
+            if (Math.abs(terrain.exaggeration / before[0] - 1) > 0.001 || Math.abs(ground - before[1]) > spread * 0.001) map._update()
         }
 
         // ---- 付け替え ----
@@ -139,6 +212,7 @@
             const camera = locate(position)
             removeSource('full')
             removeSource('draft')
+            hideRelief()
             cancel(() => true)
             map.setMinZoom(0)
             map.setMaxZoom(24)
@@ -148,6 +222,7 @@
             map.setMaxZoom(max)
             addSource('draft', draft())
             showFull()
+            if (map.getPitch()) showRelief()
         }
 
         function switchRoot() {
@@ -159,7 +234,7 @@
                 cover.hidden = false
                 jump(getPosition())
                 const uncover = () => {
-                    if (!map.isSourceLoaded('draft')) return
+                    if (!map.isSourceLoaded('draft') || map.terrain && !map.isSourceLoaded('dem')) return
                     map.off('render', uncover)
                     cover.hidden = true
                 }
@@ -241,10 +316,10 @@
         function useProtocol(maplibregl, enqueue) {
             TILES = 'mandelbrot://tiles/'
             maplibregl.addProtocol('mandelbrot', ({ url }) => new Promise((resolve, reject) => {
-                const [z, x, y, size] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)$/).slice(1)
+                const [z, x, y, size, dem] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)(&dem=1)?$/).slice(1)
                 const { port1, port2 } = new MessageChannel()
                 port1.onmessage = ({ data }) => data ? resolve({ data }) : reject(new DOMException('', 'AbortError'))
-                enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size) }, port2)
+                enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size), dem: !!dem }, port2)
             }))
         }
 
@@ -283,10 +358,10 @@
             }
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
             map = new maplibregl.Map({
-                container: 'map', transformRequest, minZoom, maxZoom, ...camera,
+                container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
                 style: { version: 8, sources: { draft: draft() }, layers: [layer('draft')] },
             })
-            map.addControl(new maplibregl.NavigationControl())
+            map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
             map.addControl(downloadControl)
             map.getContainer().append(cover)
             cover.hidden = true
@@ -298,17 +373,29 @@
             })
             map.on('zoom', () => {
                 const source = map.getSource('full')
-                if (source && source.minzoom !== level()) hideFull()
+                if (source && source.maxzoom !== level()) hideFull()
             })
+            map.on('pitch', () => {
+                if (!map.getSource('draft')) return // 付け替えの途中
+                if (!map.getPitch()) {
+                    hideRelief()
+                    rise = 0
+                }
+                else if (!map.terrain) showRelief()
+            })
+            map.on('render', adjustRelief)
             map.once('load', showFull)
             // 地図が動いて要らなくなったタイルは計算しない
             map.on('sourcedataabort', ({ coord, source }) => {
                 if (!coord || !source) return
                 const { z, x, y } = coord.canonical
                 const { url } = transformRequest(source.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y))
-                cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}`)
+                cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}${job.dem ? '&dem=1' : ''}`)
             })
-            addEventListener('hashchange', () => jump(load()))
+            addEventListener('hashchange', () => {
+                rise = 0
+                jump(load())
+            })
         }
         start()
     </script>
