@@ -1,0 +1,6 @@
+// Cloudflare Workers で docs を公開する設定
+{
+  "name": "mandelbrot-tileserver",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./docs" }
+}
