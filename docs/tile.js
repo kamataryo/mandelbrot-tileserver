@@ -32,7 +32,8 @@ function* iterations(z, x, y, size, margin = 0) {
     }
   }
 
-  // 8 画素おきに計算して、反復の上限が足りているかを先に確かめる。浅いうちは上限をむやみに上げても絵は変わらない
+  // 8 画素おきに計算して、反復の上限が足りているかを先に確かめる。浅いうちは上限をむやみに上げても絵は変わらない。
+  // 上限ぎりぎりで発散した点（late）が、発散した点の中でごく少なければ足りている
   const limit = Math.min(MAX_ITER, MIN_ITER * 2 ** (z / 3))
   const outline = { x: parts[0].x, y: parts[0].y, size: side, spacing }
   let max = MIN_ITER, ref, table
@@ -58,7 +59,7 @@ function* iterations(z, x, y, size, margin = 0) {
         }
       }
     }
-    if (max >= limit || inside === 0 || (inside < count && late <= count / 200)) break
+    if (max >= limit || inside === 0 || (inside < count && late <= (count - inside) / 100)) break
   }
 
   const result = new Float32Array(side * side)
