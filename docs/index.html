@@ -60,6 +60,29 @@
         .maplibregl-ctrl-group.axes button[aria-pressed=true] {
             background-color: var(--key);
         }
+        .maplibregl-ctrl.scale { /* 目盛り 1 つぶんの長さの物差しと、その長さ */
+            padding: 3px 8px 7px;
+            border-radius: 6px;
+            background: #000a;
+            color: #fff;
+            font: 13px/1.4 system-ui, sans-serif;
+            pointer-events: none;
+        }
+        .scale[hidden] {
+            display: none;
+        }
+        .scale sup {
+            font-size: 0.75em;
+            line-height: 0;
+        }
+        .scale i {
+            display: block;
+            box-sizing: border-box;
+            height: 5px;
+            margin-top: 2px;
+            border: solid #fff;
+            border-width: 0 1.5px 1.5px;
+        }
         .palette .maplibregl-ctrl-icon { /* 今の色の並びを、ひと回りの輪にして見せる */
             border-radius: 50%;
             scale: 0.5;
@@ -506,9 +529,10 @@
         // 目盛りはグラフ用紙のように、c の 10 の累乗ごとの線の間を 10 等分する。5 本めごとに少し濃くする。
         // いちばん細かい線の間隔が画面の上で 8 〜 80px になるように、ズームに合わせて桁を選ぶ。線は画面のまわりの分だけ作る
         const MIN_GAP = 8, REACH = 3072
+        const pixels = zoom => 512 / 4 * 2 ** (zoom - OFFSET) // c の 1 が画面の上で何 px か
+        const gridDigits = zoom => Math.max(0, Math.floor(Math.log10(pixels(zoom) / MIN_GAP))) // 線は 10 の -gridDigits 乗おき
         const gridData = () => {
-            const { zoom, x, y } = getPosition(), pixels = z => 512 / 4 * 2 ** (z - OFFSET) // c の 1 が画面の上で何 px か
-            const digits = Math.max(0, Math.floor(Math.log10(pixels(zoom) / MIN_GAP))), scale = 10n ** BigInt(digits) // 線は 1 / scale おき
+            const { zoom, x, y } = getPosition(), digits = gridDigits(zoom), scale = 10n ** BigInt(digits)
             const unit = BITS - 2n - BigInt(OFFSET), origin = 1n << BITS - 1n
             const nearest = v => ((v - origin) * scale >> unit) / 10n * 10n // 画面の中心に近い、10 本めの線の番号
             const at = k => origin + (k << unit) / scale
@@ -535,8 +559,20 @@
         const gridLayer = line('grid', ['match', ['get', 'rank'], 0, 0.15, 1, 0.3, 0.4], ['match', ['get', 'rank'], 2, 1.5, 1])
         const axesLayer = line('axes', 0.5, 2)
         let gridKey
+        // 目盛り 1 つぶんの物差しを左下に出す。短すぎるときは、5 つぶんにする
+        const scale = document.createElement('div')
+        scale.className = 'maplibregl-ctrl scale'
+        scale.innerHTML = '<span></span><i></i>'
+        scale.hidden = true
+        function updateScale() {
+            const zoom = root.z + map.getZoom(), digits = gridDigits(zoom), gap = pixels(zoom) / 10 ** digits, count = gap < 20 ? 5 : 1
+            const label = `${count > 1 ? `${count}×` : ''}10<sup>−${digits}</sup>`
+            if (scale.firstChild.innerHTML !== label) scale.firstChild.innerHTML = label
+            scale.lastChild.style.width = `${gap * count}px`
+        }
         function updateGrid() { // 動くたびに呼ぶ。目盛り 1 本ぶん動くか、間隔が変わったときだけ作り直す
             if (!axes || rendering) return
+            updateScale()
             const data = gridData(), key = String(data.features[2].geometry.coordinates[0])
             if (key !== gridKey) map.getSource('grid').setData(data)
             gridKey = key
@@ -544,6 +580,7 @@
         function showAxes() {
             map.getSource('axes').setData(axesData())
             for (const id of ['grid', 'axes']) map.setLayoutProperty(id, 'visibility', axes && !rendering ? 'visible' : 'none')
+            scale.hidden = !axes || rendering
             updateGrid()
         }
         const axesControl = {
@@ -764,6 +801,7 @@
             map.addControl(paletteControl)
             map.addControl(axesControl)
             map.addControl(captureControl)
+            map.addControl({ onAdd: () => scale }, 'bottom-left')
             map.getContainer().append(cover)
             cover.hidden = true
             map.on('moveend', () => {
