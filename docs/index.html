@@ -405,7 +405,7 @@
         }
         const addSource = (id, options) => {
             map.addSource(id, options)
-            map.addLayer(layer(id), 'axes') // 座標軸の下に
+            map.addLayer(layer(id), 'grid') // 目盛りと座標軸の下に
         }
         const hideFull = () => {
             removeSource('full')
@@ -490,7 +490,7 @@
         }
 
         // ---- 座標軸 ----
-        // 実軸と虚軸を、地図の線として薄く重ねる。動画には入れない
+        // 実軸と虚軸、それに目盛りの線を、地図の線として薄く重ねる。動画には入れない
         let axes = false
         const axesData = () => { // 今の切り出しの中を通る軸だけ
             const [lng, lat] = project({ zoom: 0, x: 1n << BITS - 1n, y: 1n << BITS - 1n }).center // 原点
@@ -502,13 +502,34 @@
                 ],
             }
         }
-        const axesLayer = {
-            id: 'axes', type: 'line', source: 'axes', layout: { visibility: 'none' },
-            paint: { 'line-color': '#fff', 'line-opacity': 0.4, 'line-width': 1 },
+        // 目盛りの間隔は画面の上で 128 〜 256px。ズームが 1 段深くなるごとに、間に 1 本ずつ増える。
+        // 切り出しの角は目盛りの上にあるので、切り出しの中での位置だけで決まる。線は画面のまわりの分だけ作る
+        const REACH = 24
+        const gridData = () => {
+            const { lng, lat } = map.getCenter(), n = 2 ** (Math.floor(map.getZoom()) + 2)
+            const around = f => [Math.max(0, Math.round(f * n) - REACH), Math.min(n, Math.round(f * n) + REACH)]
+            const [x0, x1] = around((lng + 180) / 360), [y0, y1] = around(0.5 - Math.asinh(Math.tan(lat * Math.PI / 180)) / (2 * Math.PI))
+            const toLng = k => k / n * 360 - 180, toLat = k => Math.atan(Math.sinh(Math.PI * (1 - 2 * k / n))) * 180 / Math.PI
+            const lines = []
+            for (let k = x0; k <= x1; k++) lines.push([[toLng(k), toLat(y0)], [toLng(k), toLat(y1)]])
+            for (let k = y0; k <= y1; k++) lines.push([[toLng(x0), toLat(k)], [toLng(x1), toLat(k)]])
+            return { type: 'MultiLineString', coordinates: lines }
+        }
+        const line = (id, width) => ({
+            id, type: 'line', source: id, layout: { visibility: 'none' },
+            paint: { 'line-color': '#fff', 'line-opacity': 0.4, 'line-width': width },
+        })
+        let gridKey
+        function updateGrid() { // 動くたびに呼ぶ。目盛り 1 本ぶん動くか、間隔が変わったときだけ作り直す
+            if (!axes || rendering) return
+            const data = gridData(), key = String(data.coordinates[0])
+            if (key !== gridKey) map.getSource('grid').setData(data)
+            gridKey = key
         }
         function showAxes() {
             map.getSource('axes').setData(axesData())
-            map.setLayoutProperty('axes', 'visibility', axes && !rendering ? 'visible' : 'none')
+            for (const id of ['grid', 'axes']) map.setLayoutProperty(id, 'visibility', axes && !rendering ? 'visible' : 'none')
+            updateGrid()
         }
         const axesControl = {
             onAdd() {
@@ -719,7 +740,9 @@
             map = new maplibregl.Map({
                 container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
                 fadeDuration: 0,
-                style: { version: 8, transition: { duration: 0 }, sources: { draft: draft(), axes: { type: 'geojson', data: axesData() } }, layers: [layer('draft'), axesLayer] },
+                style: { version: 8, transition: { duration: 0 }, sources: { draft: draft(), axes: { type: 'geojson', data: axesData() }, grid: { type: 'geojson', data: { type: 'MultiLineString', coordinates: [] } } },
+                    layers: [layer('draft'), line('grid', 1), line('axes', 2)],
+                },
             })
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
             map.addControl(homeControl)
@@ -747,6 +770,7 @@
                 else if (!map.terrain) showRelief()
             })
             map.on('render', () => rendering || adjustRelief())
+            map.on('move', updateGrid)
             map.once('load', () => {
                 showFull()
                 if (map.getPitch()) showRelief()
