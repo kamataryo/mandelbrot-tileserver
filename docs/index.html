@@ -60,6 +60,23 @@
         .maplibregl-ctrl-group.axes button[aria-pressed=true] {
             background-color: var(--key);
         }
+        .maplibregl-ctrl-group.axes button[aria-pressed=mixed] { /* ジュリア集合の c を選んでいる間 */
+            background-color: color-mix(in srgb, var(--key), #fff 55%);
+        }
+        .crosshair { /* 地図の中心。ジュリア集合の c になる */
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 40px;
+            height: 40px;
+            translate: -50% -50%;
+            pointer-events: none;
+            fill: none;
+            stroke-linecap: round;
+        }
+        .crosshair[hidden] {
+            display: none;
+        }
         .maplibregl-ctrl.scale { /* 目盛り 1 つぶんの長さの物差しと、その長さ */
             padding: 3px 8px 7px;
             border-radius: 6px;
@@ -379,9 +396,14 @@
         const paletteSuffix = () => palette ? `/c${palette}` : ''
         // ジュリア集合を描いているときは、その c を選んだ場所（ズームと位置）。マンデルブロ集合のときは null
         let julia = null, juliaButton
+        const crosshair = document.createElement('div') // 1 回めに押すと出る。もう一度押すと、ここを c にする
+        crosshair.className = 'crosshair'
+        crosshair.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 3v12m0 10v12M3 20h12m10 0h12" stroke="#000a" stroke-width="4"/><path d="M20 3v12m0 10v12M3 20h12m10 0h12" stroke="#fff" stroke-width="2"/></svg>'
+        crosshair.hidden = true
         const JULIA_MAX_ZOOM = 56 // ジュリア集合は倍精度だけで計算するので、これより深いと画素を見分けられない
         function useJulia(place) {
             julia = place
+            crosshair.hidden = true
             juliaButton?.setAttribute('aria-pressed', !!julia)
         }
         const juliaSuffix = () => julia ? `&julia=${Number(julia.x - CENTER) * 2 ** -Number(UNIT)},${Number(CENTER - julia.y) * 2 ** -Number(UNIT)}` : ''
@@ -625,12 +647,17 @@
                     currentTarget.ariaPressed = axes
                     showAxes()
                 })
-                // 今の中心を c にしてジュリア集合を描く。もう一度押すと、c を選んだ場所に戻る
+                // 1 回めで中心に十字を出し、2 回めでそこを c にしてジュリア集合を描く。もう一度押すと、c を選んだ場所に戻る
                 juliaButton = group.appendChild(document.createElement('button'))
                 juliaButton.type = 'button'
                 juliaButton.title = juliaButton.ariaLabel = 'Julia set'
                 juliaButton.innerHTML = '<span class="maplibregl-ctrl-icon julia"></span>'
                 juliaButton.addEventListener('click', () => {
+                    if (!julia && crosshair.hidden) {
+                        crosshair.hidden = false
+                        juliaButton.setAttribute('aria-pressed', 'mixed')
+                        return
+                    }
                     const place = julia
                     useJulia(place ? null : getPosition())
                     location.hash = toHash(place ? { ...place, bearing: 0, pitch: 0 } : { zoom: OFFSET + 1, x: CENTER, y: CENTER, bearing: 0, pitch: 0 })
@@ -881,7 +908,7 @@
             map.addControl(captureControl)
             if (isApp && navigator.share) map.addControl(shareControl, 'top-left')
             map.addControl({ onAdd: () => scale }, 'bottom-left')
-            map.getContainer().append(cover)
+            map.getContainer().append(cover, crosshair)
             cover.hidden = true
             map.on('moveend', () => {
                 if (rendering || !map.getSource('draft')) return // 付け替えの途中
