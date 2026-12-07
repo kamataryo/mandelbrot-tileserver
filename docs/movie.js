@@ -87,12 +87,12 @@ function createPath(stops, screen) {
 }
 
 /**
- * 動画の各コマがどこを映しているかを、1 行に 1 つの JSON で書く。1 行めは動画全体のことで、2 行めからが 1 コマずつ。
+ * 動画の各コマがどこを映しているかを書いた JSON。frames が 1 コマずつで、行も 1 コマずつに分ける。
  * stop は、stops（録画した場所）のうち最後に通り過ぎたものの番号
  */
 function describeMovie(stops, path, ease, easing, seconds, fps) {
   const frames = Math.max(1, Math.round(seconds * fps)), url = position => location.origin + location.pathname + toHash(position)
-  const lines = [{ fps, frames: frames + 1, easing, stops: stops.map(url) }]
+  const lines = []
   for (let k = 0; k <= frames; k++) {
     const u = path.length * ease(k / frames), camera = path.at(u)
     lines.push({
@@ -101,7 +101,7 @@ function describeMovie(stops, path, ease, easing, seconds, fps) {
       bearing: Number(camera.bearing.toFixed(2)), pitch: Number(camera.pitch.toFixed(2)), url: url(camera),
     })
   }
-  return lines.map(line => JSON.stringify(line) + '\n').join('')
+  return `${JSON.stringify({ fps, easing, stops: stops.map(url), frames: [] }).slice(0, -2)}\n${lines.map(line => JSON.stringify(line)).join(',\n')}\n]}\n`
 }
 
 // ---- 録画 ----
@@ -354,8 +354,8 @@ function openMovie(stops) {
       link.href = video.src = URL.createObjectURL(movie)
       const name = `mandelbrot-z${stops[0].zoom.toFixed(2)}-z${stops.at(-1).zoom.toFixed(2)}`
       link.download = `${name}.mp4`
-      frames.href = URL.createObjectURL(new Blob([describeMovie(stops, path, ease, made.easing, seconds, fps)], { type: 'application/jsonl' }))
-      frames.download = `${name}.jsonl`
+      frames.href = URL.createObjectURL(new Blob([describeMovie(stops, path, ease, made.easing, seconds, fps)], { type: 'application/json' }))
+      frames.download = `${name}.json`
       dialog.dataset.stage = 'result'
       render.textContent = 'Rerender'
       started = performance.now()
