@@ -87,6 +87,14 @@
             border-radius: 50%;
             scale: 0.5;
         }
+        @media (display-mode: standalone) { /* ホーム画面から開くと、上は時計の帯の影が、下は画面の角とホームの線がかかるので、内へ寄せる */
+            .maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right {
+                top: 12px;
+            }
+            .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right {
+                bottom: max(16px, env(safe-area-inset-bottom));
+            }
+        }
         @media (max-height: 420px) { /* スマホを横にしたとき、右下の表示に重ならないように詰める */
             .maplibregl-ctrl-top-right :is(.home, .palette, .axes, .capture) {
                 margin-top: 10px;
