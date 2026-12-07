@@ -53,20 +53,26 @@
         .maplibregl-ctrl-top-right .palette {
             margin-top: 48px;
         }
-        .maplibregl-ctrl-top-right .capture {
+        .maplibregl-ctrl-top-right .capture, .maplibregl-ctrl-top-right .axes {
             margin-top: 16px;
+        }
+        .maplibregl-ctrl-group.axes button[aria-pressed=true] {
+            background-color: var(--key);
         }
         .palette .maplibregl-ctrl-icon { /* 今の色の並びを、ひと回りの輪にして見せる */
             border-radius: 50%;
             scale: 0.5;
         }
         @media (max-height: 420px) { /* スマホを横にしたとき、右下の表示に重ならないように詰める */
-            .maplibregl-ctrl-top-right .home, .maplibregl-ctrl-top-right .palette, .maplibregl-ctrl-top-right .capture {
+            .maplibregl-ctrl-top-right :is(.home, .palette, .axes, .capture) {
                 margin-top: 10px;
             }
         }
         .download {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6.5' y='7.5' width='16' height='14' rx='2'/%3E%3Ccircle cx='11.25' cy='11.75' r='.75'/%3E%3Cpath d='m7 20 4-4 2.5 2.5L18 14l4.5 4.5'/%3E%3C/svg%3E");
+        }
+        .axis {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6.5v16M6.5 17h16m-13-8 2.5-2.5 2.5 2.5m5.5 5.5 2.5 2.5-2.5 2.5'/%3E%3C/svg%3E");
         }
         .record {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='9.5' width='12' height='10' rx='2'/%3E%3Cpath d='m17.5 13.5 6-3.5v9l-6-3.5'/%3E%3C/svg%3E");
@@ -399,7 +405,7 @@
         }
         const addSource = (id, options) => {
             map.addSource(id, options)
-            map.addLayer(layer(id))
+            map.addLayer(layer(id), 'axes') // 座標軸の下に
         }
         const hideFull = () => {
             removeSource('full')
@@ -483,6 +489,41 @@
             if (Math.abs(terrain.exaggeration / before[0] - 1) > 0.001 || Math.abs(ground - before[1]) > spread * 0.001) map._update()
         }
 
+        // ---- 座標軸 ----
+        // 実軸と虚軸を、地図の線として薄く重ねる。動画には入れない
+        let axes = false
+        const axesData = () => { // 今の切り出しの中を通る軸だけ
+            const [lng, lat] = project({ zoom: 0, x: 1n << BITS - 1n, y: 1n << BITS - 1n }).center // 原点
+            return {
+                type: 'MultiLineString',
+                coordinates: [
+                    ...Math.abs(lng) <= 180 ? [[[lng, -85.05], [lng, 85.05]]] : [],
+                    ...Math.abs(lat) <= 85.05 ? [[[-180, lat], [180, lat]]] : [],
+                ],
+            }
+        }
+        const axesLayer = {
+            id: 'axes', type: 'line', source: 'axes', layout: { visibility: 'none' },
+            paint: { 'line-color': '#fff', 'line-opacity': 0.4, 'line-width': 1 },
+        }
+        function showAxes() {
+            map.getSource('axes').setData(axesData())
+            map.setLayoutProperty('axes', 'visibility', axes && !rendering ? 'visible' : 'none')
+        }
+        const axesControl = {
+            onAdd() {
+                const group = document.createElement('div')
+                group.className = 'maplibregl-ctrl maplibregl-ctrl-group axes'
+                group.innerHTML = '<button type="button" title="Axes" aria-label="Axes" aria-pressed="false"><span class="maplibregl-ctrl-icon axis"></span></button>'
+                group.firstChild.addEventListener('click', ({ currentTarget }) => {
+                    axes = !axes
+                    currentTarget.ariaPressed = axes
+                    showAxes()
+                })
+                return group
+            },
+        }
+
         // ---- 付け替え ----
         const cover = document.createElement('canvas') // タイルを読み直す間、直前の絵を重ねておく
         cover.className = 'cover'
@@ -502,6 +543,7 @@
             addSource('draft', draft())
             showFull()
             if (map.getPitch()) showRelief()
+            showAxes()
         }
 
         function switchRoot(position, after) {
@@ -677,11 +719,12 @@
             map = new maplibregl.Map({
                 container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
                 fadeDuration: 0,
-                style: { version: 8, transition: { duration: 0 }, sources: { draft: draft() }, layers: [layer('draft')] },
+                style: { version: 8, transition: { duration: 0 }, sources: { draft: draft(), axes: { type: 'geojson', data: axesData() } }, layers: [layer('draft'), axesLayer] },
             })
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
             map.addControl(homeControl)
             map.addControl(paletteControl)
+            map.addControl(axesControl)
             map.addControl(captureControl)
             map.getContainer().append(cover)
             cover.hidden = true

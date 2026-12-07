@@ -184,6 +184,7 @@ async function renderMovie(cameraAt, seconds, fps, onProgress, signal) {
 
   const awake = await navigator.wakeLock?.request('screen').catch(() => null) // スマホの画面が消えると止まってしまう
   rendering = true
+  showAxes() // 座標軸は動画に入れない
   try {
     await output.start()
     // 途中でウィンドウの大きさが変わっても、地図は今の大きさのままにする。変わると、絵が動画の縦横比に合わなくなる
