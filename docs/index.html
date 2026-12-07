@@ -43,6 +43,7 @@
         .maplibregl-ctrl-group button {
             width: 44px;
             height: 44px;
+            touch-action: manipulation; /* 続けてタップしても、ページが拡大しないように */
         }
         .maplibregl-ctrl-group .maplibregl-ctrl-icon {
             background-size: 100%;
@@ -502,31 +503,41 @@
                 ],
             }
         }
-        // 目盛りはグラフ用紙のように、濃い線の間を薄い線で FINE 等分する。濃い線の間隔は画面の上で 128 〜 256px で、
-        // ズームが 1 段深くなるごとに半分になる。
-        // 切り出しの角は目盛りの上にあるので、切り出しの中での位置だけで決まる。線は画面のまわりの分だけ作る
-        const FINE = 8, REACH = 24 * FINE
+        // 目盛りはグラフ用紙のように、c の 10 の累乗ごとの線の間を 10 等分する。5 本めごとに少し濃くする。
+        // いちばん細かい線の間隔が画面の上で 8 〜 80px になるように、ズームに合わせて桁を選ぶ。線は画面のまわりの分だけ作る
+        const MIN_GAP = 8, REACH = 3072
         const gridData = () => {
-            const { lng, lat } = map.getCenter(), n = 2 ** (Math.floor(map.getZoom()) + 2) * FINE
-            const around = f => [Math.max(0, Math.round(f * n / FINE) * FINE - REACH), Math.min(n, Math.round(f * n / FINE) * FINE + REACH)]
-            const [x0, x1] = around((lng + 180) / 360), [y0, y1] = around(0.5 - Math.asinh(Math.tan(lat * Math.PI / 180)) / (2 * Math.PI))
-            const toLng = k => k / n * 360 - 180, toLat = k => Math.atan(Math.sinh(Math.PI * (1 - 2 * k / n))) * 180 / Math.PI
-            const lines = [[], []] // 薄い線と、濃い線
-            for (let k = x0; k <= x1; k++) lines[+!(k % FINE)].push([[toLng(k), toLat(y0)], [toLng(k), toLat(y1)]])
-            for (let k = y0; k <= y1; k++) lines[+!(k % FINE)].push([[toLng(x0), toLat(k)], [toLng(x1), toLat(k)]])
+            const { zoom, x, y } = getPosition(), pixels = z => 512 / 4 * 2 ** (z - OFFSET) // c の 1 が画面の上で何 px か
+            const digits = Math.max(0, Math.floor(Math.log10(pixels(zoom) / MIN_GAP))), scale = 10n ** BigInt(digits) // 線は 1 / scale おき
+            const unit = BITS - 2n - BigInt(OFFSET), origin = 1n << BITS - 1n
+            const nearest = v => ((v - origin) * scale >> unit) / 10n * 10n // 画面の中心に近い、10 本めの線の番号
+            const at = k => origin + (k << unit) / scale
+            const count = Math.ceil(REACH / (pixels(Math.floor(zoom)) / 10 ** digits) / 10) * 10
+            const lngs = [], lats = []
+            for (let d = -count; d <= count; d++) {
+                const [lng, lat] = project({ zoom: 0, x: at(nearest(x) + BigInt(d)), y: at(nearest(y) + BigInt(d)) }).center
+                lngs.push(lng)
+                lats.push(lat)
+            }
+            const lines = [[], [], []] // 細かい線、5 本めの線、10 本めの線
+            for (let d = -count, k = 0; d <= count; d++, k++) {
+                lines[d % 10 ? d % 5 ? 0 : 1 : 2].push([[lngs[k], lats[0]], [lngs[k], lats.at(-1)]], [[lngs[0], lats[k]], [lngs.at(-1), lats[k]]])
+            }
             return {
                 type: 'FeatureCollection',
-                features: lines.map((coordinates, major) => ({ type: 'Feature', properties: { major }, geometry: { type: 'MultiLineString', coordinates } })),
+                features: lines.map((coordinates, rank) => ({ type: 'Feature', properties: { rank }, geometry: { type: 'MultiLineString', coordinates } })),
             }
         }
-        const line = (id, width) => ({
+        const line = (id, opacity, width) => ({
             id, type: 'line', source: id, layout: { visibility: 'none' },
-            paint: { 'line-color': '#fff', 'line-opacity': ['case', ['==', ['get', 'major'], 0], 0.15, 0.4], 'line-width': width },
+            paint: { 'line-color': '#fff', 'line-opacity': opacity, 'line-width': width },
         })
+        const gridLayer = line('grid', ['match', ['get', 'rank'], 0, 0.15, 1, 0.3, 0.4], ['match', ['get', 'rank'], 2, 1.5, 1])
+        const axesLayer = line('axes', 0.5, 2)
         let gridKey
         function updateGrid() { // 動くたびに呼ぶ。目盛り 1 本ぶん動くか、間隔が変わったときだけ作り直す
             if (!axes || rendering) return
-            const data = gridData(), key = String(data.features[1].geometry.coordinates[0])
+            const data = gridData(), key = String(data.features[2].geometry.coordinates[0])
             if (key !== gridKey) map.getSource('grid').setData(data)
             gridKey = key
         }
@@ -745,7 +756,7 @@
                 container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
                 fadeDuration: 0,
                 style: { version: 8, transition: { duration: 0 }, sources: { draft: draft(), axes: { type: 'geojson', data: axesData() }, grid: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } } },
-                    layers: [layer('draft'), line('grid', 1), line('axes', 2)],
+                    layers: [layer('draft'), gridLayer, axesLayer],
                 },
             })
             map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }))
@@ -781,7 +792,7 @@
             })
             // 地図が動いて要らなくなったタイルは計算しない
             map.on('sourcedataabort', ({ coord, source }) => {
-                if (!coord || !source) return
+                if (!coord || !source?.tiles) return // 目盛りや座標軸のソースにはタイルの URL がない
                 const { z, x, y } = coord.canonical
                 const { url } = transformRequest(source.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y))
                 cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}${job.dem ? '&dem=1' : `&palette=${job.palette}`}`)
