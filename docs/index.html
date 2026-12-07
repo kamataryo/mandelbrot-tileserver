@@ -702,6 +702,15 @@
                 return group
             },
         }
+        const shareControl = { // ホーム画面から開くと URL の欄がないので、今の場所を渡せるようにする
+            onAdd() {
+                const group = document.createElement('div')
+                group.className = 'maplibregl-ctrl maplibregl-ctrl-group'
+                group.innerHTML = '<button type="button" title="Share" aria-label="Share"><span class="maplibregl-ctrl-icon share"></span></button>'
+                group.firstChild.addEventListener('click', () => navigator.share({ url: location.href }).catch(() => {})) // やめたときは何もしない
+                return group
+            },
+        }
         const captureControl = {
             onAdd() {
                 const group = document.createElement('div')
@@ -714,13 +723,6 @@
                     record.title = record.ariaLabel = 'Record'
                     record.innerHTML = '<span class="maplibregl-ctrl-icon record"></span>'
                     record.addEventListener('click', toggleRecording)
-                }
-                if (isApp && navigator.share) { // ホーム画面から開くと URL の欄がないので、今の場所を渡せるようにする
-                    const share = group.appendChild(document.createElement('button'))
-                    share.type = 'button'
-                    share.title = share.ariaLabel = 'Share'
-                    share.innerHTML = '<span class="maplibregl-ctrl-icon share"></span>'
-                    share.addEventListener('click', () => navigator.share({ url: location.href }).catch(() => {})) // やめたときは何もしない
                 }
                 return group
             },
@@ -841,6 +843,7 @@
             map.addControl(paletteControl)
             map.addControl(axesControl)
             map.addControl(captureControl)
+            if (isApp && navigator.share) map.addControl(shareControl, 'top-left')
             map.addControl({ onAdd: () => scale }, 'bottom-left')
             map.getContainer().append(cover)
             cover.hidden = true
