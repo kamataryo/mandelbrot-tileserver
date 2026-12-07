@@ -13,8 +13,10 @@ const finish = steps => {
     if (done) return value
   }
 }
-const iterations = (z, x, y, size = 512) => finish(globalThis.iterations(z, x, y, size))
-const heights = (z, x, y) => finish(globalThis.heights(z, x, y, 256))
+// テストでは、集合を囲む正方形を 0/0/0 として数える。tile.js の世界はそれより 2^OFFSET 倍広い
+const widen = (z, v) => v + 2n ** BigInt(z + OFFSET - 1) - 2n ** BigInt(z - 1)
+const iterations = (z, x, y, size = 512) => finish(globalThis.iterations(z + OFFSET, widen(z, x), widen(z, y), size))
+const heights = (z, x, y) => finish(globalThis.heights(z + OFFSET, widen(z, x), widen(z, y), 256))
 
 // 定義どおりに BigInt で反復する。px, py はタイルの左上からの画素数
 function exact(z, x, y, px, py) {
@@ -108,4 +110,11 @@ test('反復の上限をわずかに超えて発散するタイルを、真っ�
     const black = iterations(z, x, y, 256).filter(v => v < 0).length / 256 ** 2
     assert.ok(black < 0.1, `z = ${z}: ${(black * 100).toFixed(1)}% が黒い`)
   }
+})
+
+test('集合から遠く離れたタイルも、集合ごと収める粗いタイルも描ける', () => {
+  assert.ok(finish(globalThis.iterations(OFFSET, 0n, 0n, 128)).every(v => v === 0)) // 世界の隅
+  const coarse = finish(globalThis.iterations(OFFSET - 2, 2n ** BigInt(OFFSET - 3), 2n ** BigInt(OFFSET - 3), 512)) // 左上の隅が原点。1 画素は 1/32
+  const at = (re, im) => coarse[Math.round(im * 32) * 512 + Math.round(re * 32)]
+  assert.ok(at(0.1, 0.1) < 0 && at(1, 1) > at(8, 8) && at(8, 8) >= 0)
 })

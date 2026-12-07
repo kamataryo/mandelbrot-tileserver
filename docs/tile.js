@@ -5,7 +5,8 @@ importScripts('./palettes.js')
 const { reference, linearize, renderTile, isSolid } = mandelbrotKernel()
 
 const PART = 64 // kernel が一度に計算できる大きさ
-const WORLD = 4 // z = 0 のタイルの一辺。[-2, 2] × [-2, 2] を覆う
+const OFFSET = 20 // 集合の外側を広く空けるため、世界を 2^OFFSET 倍に広げてある。集合（[-2, 2] × [-2, 2]）は z = OFFSET のタイル 1 枚ぶん
+const WORLD = 4 * 2 ** OFFSET // z = 0 のタイルの一辺。真ん中が原点
 const MIN_ITER = 1024, MAX_ITER = 2 ** 20
 
 /**
@@ -35,7 +36,7 @@ function* iterations(z, x, y, size, margin = 0) {
 
   // 8 画素おきに計算して、反復の上限が足りているかを先に確かめる。浅いうちは上限をむやみに上げても絵は変わらない。
   // 上限ぎりぎりで発散した点（late）が、発散した点の中でごく少なければ足りている
-  const limit = Math.min(MAX_ITER, MIN_ITER * 2 ** (z / 3))
+  const limit = Math.min(MAX_ITER, MIN_ITER * 2 ** ((z - OFFSET) / 3))
   const outline = { x: parts[0].x, y: parts[0].y, size: side, spacing }
   let max = MIN_ITER, ref, table
   for (;; max *= 4) {
