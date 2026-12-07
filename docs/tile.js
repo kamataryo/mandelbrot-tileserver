@@ -1,4 +1,4 @@
-// タイル 1 枚を計算して PNG にする。Service Worker と、ページが起こす Web Worker の両方で使う
+// タイル 1 枚を計算して PNG にする。ページが起こす Web Worker で使う
 importScripts('./kernel.js')
 importScripts('./palettes.js')
 
@@ -161,7 +161,7 @@ async function tile({ z, x, y, size, dem, palette = 0 }, isCancelled = () => fal
   return (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()
 }
 
-// Web Worker として起こされたときは、Service Worker から届いたポートへ直接返す
+// Web Worker として起こされたときは、頼まれたタイルを、一緒に届いたポートへ返す
 if (typeof DedicatedWorkerGlobalScope !== 'undefined') {
   let cancelled
   onmessage = async ({ data, ports: [port] }) => {

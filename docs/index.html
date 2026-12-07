@@ -304,11 +304,11 @@
     <script>
         // MapLibre のタイルは z = 25 までしか扱えない。そこで、深くなったら今いる場所の周りを切り出し、
         // それを地図の全体とみなして z を小さく戻す。タイルの URL には、切り出す前の本当の z/x/y を使う
-        const MAX_TILE_ZOOM = 880 // sw.js と同じ値
+        const MAX_TILE_ZOOM = 880 // これより深いと、画素の間隔が double の指数の範囲に収まらない
         const BLOCK = 6 // 切り出す範囲は、地図の z = BLOCK のタイルがちょうど本物のタイルに重なるように選ぶ
         const HOME = 12 // 切り出した直後のズーム
         const BITS = 1000n // 位置の小数部のビット数。世界全体を 1 とする
-        let TILES = new URL('tiles/', location.href).href
+        const TILES = 'mandelbrot://tiles/' // この URL への要求は、serveTiles が受ける
 
         let map
         let rendering = false // 動画を書き出している間は、movie.js が地図を動かす
@@ -606,35 +606,33 @@
             return { zoom, x, y, bearing: Number(match[4] ?? 0), pitch: Math.min(60, match[5] ?? 0), palette: match[6] in PALETTES ? Number(match[6]) : 0 }
         }
 
-        // Service Worker にタイルの要求を受けてもらう
-        async function useServiceWorker(enqueue) {
-            navigator.serviceWorker.addEventListener('message', ({ data, ports: [port] }) => enqueue(data, port))
-            navigator.serviceWorker.startMessages()
-
-            // sw.js が読み込む tile.js なども、ブラウザのキャッシュを使わずに確かめる。古いものと混ざると、タイルを返せなくなる
-            const registration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
-            const ready = async () => { // 古い版が残っていれば、新しい版に入れ替わるのを待つ
-                await registration.update().catch(() => {}) // オフラインなら今の版を使う
-                const worker = registration.installing ?? registration.waiting ?? registration.active
-                while (!['activated', 'redundant'].includes(worker.state)) {
-                    await new Promise(resolve => worker.addEventListener('statechange', resolve, { once: true }))
-                }
-            }
-            await Promise.race([ready(), new Promise(resolve => setTimeout(resolve, 3000))])
-            for (let i = 0; !navigator.serviceWorker.controller; i++) { // 初回と、強制再読み込みのあと
-                if (i === 60) throw new Error('Service Worker がページを引き受けない')
-                registration.active?.postMessage('claim')
-                await new Promise(resolve => setTimeout(resolve, 50))
+        // ---- 計算済みのタイル ----
+        // 同じ場所をもう一度通るとき（動画の撮り直しなど）に、計算をやり直さない
+        const CACHE_BYTES = 128 * 2 ** 20
+        const cache = new Map() // URL から PNG。最近使ったものほど後ろに並ぶ
+        let cached = 0
+        function remember(key, png) {
+            cached += png.byteLength - (cache.get(key)?.byteLength ?? 0)
+            cache.delete(key)
+            cache.set(key, png)
+            while (cached > CACHE_BYTES) {
+                const [oldest, { byteLength }] = cache.entries().next().value
+                cache.delete(oldest)
+                cached -= byteLength
             }
         }
 
-        // Service Worker が使えないとき（アプリ内ブラウザなど）は、MapLibre からの要求をページの中で受ける
-        function useProtocol(maplibregl, enqueue) {
-            TILES = 'mandelbrot://tiles/'
+        // MapLibre からのタイルの要求を、ページの中で受ける
+        function serveTiles(maplibregl, enqueue) {
             maplibregl.addProtocol('mandelbrot', ({ url }) => new Promise((resolve, reject) => {
+                const answer = png => {
+                    remember(url, png)
+                    resolve({ data: png.slice(0) }) // 渡したものは MapLibre のものになるので、写しを渡す
+                }
+                if (cache.has(url)) return answer(cache.get(url))
                 const [z, x, y, size, palette, dem] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)(?:&palette=(\d+))?(&dem=1)?$/).slice(1)
                 const { port1, port2 } = new MessageChannel()
-                port1.onmessage = ({ data }) => data ? resolve({ data }) : reject(new DOMException('', 'AbortError'))
+                port1.onmessage = ({ data }) => data ? answer(data) : reject(new DOMException('', 'AbortError'))
                 enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size), dem: !!dem, palette: Number(palette ?? 0) }, port2)
             }))
         }
@@ -666,12 +664,12 @@
                 assign()
             }
 
-            const unavailable = await useServiceWorker(enqueue).then(() => null, error => error)
+            // 以前の版は Service Worker でタイルを返していた。再訪した人のブラウザに残っているので、外す
+            navigator.serviceWorker?.getRegistration().then(registration => {
+                if (registration?.active?.scriptURL === new URL('./sw.js', location.href).href) registration.unregister()
+            }).catch(() => {})
             const maplibregl = await library
-            if (unavailable) {
-                console.info('Service Worker を使わずに動かします:', unavailable.message)
-                useProtocol(maplibregl, enqueue)
-            }
+            serveTiles(maplibregl, enqueue)
             resume()
             usePalette(load().palette)
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
