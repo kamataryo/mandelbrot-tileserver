@@ -944,8 +944,10 @@
             addEventListener('hashchange', () => {
                 if (rendering) return // 書き出しが終わったときに、その URL へ移る
                 rise = 0
-                if (!recording) usePalette(load().palette) // 録画の途中では色を変えない
-                useJulia(load().julia)
+                if (!recording) { // 録画の途中では、色も、マンデルブロ集合とジュリア集合も変えない
+                    usePalette(load().palette)
+                    useJulia(load().julia)
+                }
                 switchRoot(load(), save)
             })
         }

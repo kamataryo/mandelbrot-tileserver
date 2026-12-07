@@ -117,6 +117,8 @@ function toggleRecording({ currentTarget: button }) {
   button.title = button.ariaLabel = recording ? 'Stop recording' : 'Record'
   button.firstChild.classList.toggle('recording', !!recording)
   document.querySelector('.palette button').disabled = !!recording // 動画の途中で色が変わらないように
+  juliaButton.disabled = !!recording // マンデルブロ集合とジュリア集合も行き来しない
+  useJulia(julia) // 十字を出していたら消す
   if (hashes?.length > 1) openMovie(hashes.map(hash => load(hash)))
 }
 
