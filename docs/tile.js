@@ -1,5 +1,6 @@
 // タイル 1 枚を計算して PNG にする。Service Worker と、ページが起こす Web Worker の両方で使う
 importScripts('./kernel.js')
+importScripts('./palettes.js')
 
 const { reference, linearize, renderTile, isSolid } = mandelbrotKernel()
 
@@ -71,18 +72,15 @@ function* iterations(z, x, y, size, margin = 0) {
   return result
 }
 
-const PALETTE = (() => {
-  const stops = [[0, 0, 7, 100], [0.16, 32, 107, 203], [0.42, 237, 255, 255], [0.6425, 255, 170, 0], [0.8575, 0, 2, 0], [1, 0, 7, 100]]
-  return Uint32Array.from({ length: 4096 }, (_, i) => {
-    const t = i / 4096, k = stops.findIndex(s => s[0] > t), a = stops[k - 1], b = stops[k]
-    const [r, g, bl] = [1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))
-    return (255 << 24 | bl << 16 | g << 8 | r) >>> 0
-  })
-})()
+const COLORS = PALETTES.map(stops => Uint32Array.from({ length: 4096 }, (_, i) => {
+  const t = i / 4096, k = stops.findIndex(s => s[0] > t), a = stops[k - 1], b = stops[k]
+  const [r, g, bl] = [1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))
+  return (255 << 24 | bl << 16 | g << 8 | r) >>> 0
+}))
 
 // 隣のタイルや前後のズームと色がつながるよう、反復数だけで色を決める。
 // 平方根にすると、浅い場所の数回の差も、深い場所の数千回の差も見分けられる
-const color = v => v < 0 ? 0xff000000 : PALETTE[Math.sqrt(v) * 0.2 * 4096 & 4095]
+const color = (v, palette) => v < 0 ? 0xff000000 : COLORS[palette][Math.sqrt(v) * 0.2 * 4096 & 4095]
 
 // ---- 地形にするときの高さ ----
 // 反復数が 2 倍になるごとに 1 上がる。集合の縁では反復数が画素ごとに激しく変わって針の山になるので、
@@ -149,7 +147,7 @@ const breathe = () => new Promise(resolve => {
 })
 
 /** PNG の ArrayBuffer。途中で isCancelled() が true になったら null */
-async function tile({ z, x, y, size, dem }, isCancelled = () => false) {
+async function tile({ z, x, y, size, dem, palette = 0 }, isCancelled = () => false) {
   const steps = dem ? heights(z, x, y, size) : iterations(z, x, y, size)
   let step
   while (!(step = steps.next()).done) {
@@ -157,7 +155,7 @@ async function tile({ z, x, y, size, dem }, isCancelled = () => false) {
     if (isCancelled()) return null
   }
   const image = new ImageData(size, size)
-  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, dem ? elevation : color))
+  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, dem ? elevation : v => color(v, palette)))
   const canvas = new OffscreenCanvas(size, size)
   canvas.getContext('2d').putImageData(image, 0, 0)
   return (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()

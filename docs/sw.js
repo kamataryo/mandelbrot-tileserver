@@ -1,5 +1,5 @@
 // tiles/{z}/{x}/{y}.png に応えるタイルサーバー。x と y は z が大きいと何百桁にもなる。
-// 画像の一辺は 512px で、?size=128 のように小さくもできる。&dem=1 を付けると、色の代わりに高さを返す
+// 画像の一辺は 512px で、?size=128 のように小さくもできる。&palette=1 で色の並びを選ぶ。&dem=1 を付けると、色の代わりに高さを返す
 importScripts('./tile.js')
 
 const MAX_ZOOM = 880 // これより深いと、画素の間隔が double の指数の範囲に収まらない
@@ -49,9 +49,16 @@ async function respond(clientId, job) {
 self.addEventListener('fetch', event => {
   const { pathname, searchParams } = new URL(event.request.url)
   const match = pathname.match(/\/tiles\/(\d{1,3})\/(\d{1,300})\/(\d{1,300})\.png$/)
-  if (!match) return
+  if (!match) {
+    // ページのワーカーが読む tile.js などは、毎回サーバーに確かめる。古いものが残ると、色の指定が効かないなど、ページと食い違う
+    if (['worker', 'script'].includes(event.request.destination)) {
+      event.respondWith(fetch(event.request, { cache: 'no-cache' }).catch(() => fetch(event.request)))
+    }
+    return
+  }
   const z = Number(match[1]), x = BigInt(match[2]), y = BigInt(match[3]), count = 1n << BigInt(z)
   const size = Number(searchParams.get('size') ?? 512)
-  if (z > MAX_ZOOM || x >= count || y >= count || ![64, 128, 256, 512].includes(size)) return event.respondWith(new Response(null, { status: 404 }))
-  event.respondWith(respond(event.clientId, { z, x, y, size, dem: searchParams.has('dem') }))
+  const palette = Number(searchParams.get('palette') ?? 0)
+  if (z > MAX_ZOOM || x >= count || y >= count || ![64, 128, 256, 512].includes(size) || !PALETTES[palette]) return event.respondWith(new Response(null, { status: 404 }))
+  event.respondWith(respond(event.clientId, { z, x, y, size, dem: searchParams.has('dem'), palette }))
 })

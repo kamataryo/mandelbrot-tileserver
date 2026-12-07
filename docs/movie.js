@@ -7,6 +7,7 @@ const easings = {
   'Ease in': t => t * t,
   'Ease out': t => t * (2 - t),
   'Ease in out': t => t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2,
+  'Ease out in': t => t < 0.5 ? 2 * t * (1 - t) : 1 - 2 * t * (1 - t),
 }
 
 // ---- 経路 ----
@@ -95,11 +96,11 @@ function toggleRecording({ currentTarget: button }) {
   track()
   button.title = button.ariaLabel = recording ? 'Stop recording' : 'Record'
   button.firstChild.classList.toggle('recording', !!recording)
+  document.querySelector('.palette button').disabled = !!recording // 動画の途中で色が変わらないように
   if (hashes?.length > 1) openMovie(hashes.map(hash => load(hash)))
 }
 
 // ---- 書き出し ----
-const FPS = 60
 const FADE = 0.5 // タイルの段の変わり目の前後で、両方の段を重ねて入れ替えるズームの幅。0.5 なら、いつも前後の段を混ぜる
 const fineLevels = new Set()
 
@@ -164,25 +165,28 @@ async function drawFrame(position, context, signal) {
 }
 
 /** cameraAt(0 〜 1) の景色を MP4 にする */
-async function renderMovie(cameraAt, seconds, onProgress, signal) {
+async function renderMovie(cameraAt, seconds, fps, onProgress, signal) {
   const { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality, getFirstEncodableVideoCodec } =
     await import('./vendor/mediabunny-1.65.2/mediabunny.min.mjs')
-  const { clientWidth, clientHeight } = map.getContainer()
+  const container = map.getContainer(), { clientWidth, clientHeight } = container
   // 2 だと、縮小したタイルの画像が切り替わるズームと、タイルの段が替わるズームが重なり、絵が急に細かくなる
   const ratio = Math.max(2.5, devicePixelRatio)
   const scale = Math.min(ratio, 1920 / Math.max(clientWidth, clientHeight))
   const [width, height] = [clientWidth, clientHeight].map(v => 2 * Math.round(v * scale / 2))
-  const quality = new Quality({ bitrate: width * height * FPS * 0.25 })
-  const codec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width, height, quality, frameRate: FPS })
+  const quality = new Quality({ bitrate: width * height * fps * 0.25 })
+  const codec = await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width, height, quality, frameRate: fps })
   if (!codec) throw new Error('This browser cannot encode video.')
   const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() })
   const source = new CanvasSource(cover, { codec, quality, keyFrameInterval: 5 })
-  output.addVideoTrack(source, { frameRate: FPS })
+  output.addVideoTrack(source, { frameRate: fps })
 
   const awake = await navigator.wakeLock?.request('screen').catch(() => null) // スマホの画面が消えると止まってしまう
   rendering = true
   try {
     await output.start()
+    // 途中でウィンドウの大きさが変わっても、地図は今の大きさのままにする。変わると、絵が動画の縦横比に合わなくなる
+    container.style.width = `${clientWidth}px`
+    container.style.height = `${clientHeight}px`
     cover.width = width
     cover.height = height
     cover.hidden = false // 出来上がったコマを見せておく
@@ -192,10 +196,10 @@ async function renderMovie(cameraAt, seconds, onProgress, signal) {
     map.isMoving = () => true // 止まっていると、MapLibre が絵を画素の格子に吸い付かせるので、ゆっくりした動きがガタつく
     map.setPixelRatio(ratio)
     rise = 0
-    const frames = Math.max(1, Math.round(seconds * FPS))
+    const frames = Math.max(1, Math.round(seconds * fps))
     for (let k = 0; k <= frames; k++) {
       await drawFrame(cameraAt(k / frames), context, signal)
-      await source.add(k / FPS, 1 / FPS)
+      await source.add(k / fps, 1 / fps)
       onProgress((k + 1) / (frames + 1))
     }
     await output.finalize()
@@ -207,6 +211,7 @@ async function renderMovie(cameraAt, seconds, onProgress, signal) {
   }
   finally {
     awake?.release()
+    container.style.width = container.style.height = ''
     delete map.isMoving
     showFine([])
     map.setPixelRatio(undefined) // moveend が起きるので、rendering を戻す前に。先に戻すと、途中のコマの位置が URL に入る
@@ -221,8 +226,9 @@ async function renderMovie(cameraAt, seconds, onProgress, signal) {
 function openMovie(stops) {
   const dialog = document.querySelector('dialog'), form = dialog.querySelector('form')
   const { clientWidth, clientHeight } = map.getContainer(), path = createPath(stops, Math.max(clientWidth, clientHeight))
-  const [ball, progress, video, link, message] = ['.ball', 'progress', 'video', 'a', '.message'].map(s => dialog.querySelector(s))
-  const abort = new AbortController()
+  const [ball, progress, left, screen, video, canvas, link, message] =
+    ['.ball', 'progress', '.rendering output', '.screen', 'video', '.screen canvas', 'a', '.message'].map(s => dialog.querySelector(s))
+  let abort // 書き出しを途中でやめるためのもの。書き出すたびに作る
 
   const curve = f => Array.from({ length: 49 }, (_, k) => `${4 + k / 3},${(19 - 14 * f(k / 48)).toFixed(2)}`).join(' ')
   const at = u => 6 + 88 * u / path.length // プレビューの左端からの位置（%）
@@ -230,20 +236,73 @@ function openMovie(stops) {
     `<label title="${name}"><input type="radio" name="easing" value="${name}" aria-label="${name}"><svg viewBox="0 0 24 24"><polyline points="${curve(f)}"/></svg></label>`).join('')
   form.querySelector('.marks').innerHTML = path.marks.map(u => `<i style="left:${at(u)}%"></i>`).join('')
   form.easing.value = 'Linear'
+  // 速さは 2 倍刻みで選ぶ。値 s のとき、1 秒に道のりを 2 ** s だけ進む。選択肢には、出来上がる動画の長さを書く
+  form.querySelector('.speeds').innerHTML = [-0.4, 0.6, 1.6, 2.6].map(s =>
+    `<label><input type="radio" name="speed" value="${s}">${(path.length / 2 ** s).toFixed(1)} s</label>`).join('')
+  form.speed.value = 0.6
+  const render = form.querySelector('[value=render]')
+  render.textContent = 'Render'
+  render.disabled = false
 
-  let ease, seconds, started
+  let ease, seconds, fps, started
   form.oninput = () => {
     ease = easings[form.easing.value]
     seconds = path.length / 2 ** form.speed.value
-    form.duration.value = `${seconds.toFixed(1)} s`
+    fps = Number(form.fps.value)
     started = performance.now()
   }
   form.oninput()
 
+  // 書き出したあとで設定を変えたら、出来上がっている動画を、その設定ならこう見えるという速さとコマ数で流す。
+  // 道のりの同じ場所が映るように動画の時刻を選ぶので、コマは元の動画のものしかなく、粗い
+  let made, shown // 書き出したときの設定と、最後に映したコマの番号
+  const inverse = (f, value) => { // f(t) = value になる t。緩急はどれも増えていくので、挟み込んで探す
+    let low = 0, high = 1
+    for (let k = 0; k < 24; k++) f((low + high) / 2) < value ? low = (low + high) / 2 : high = (low + high) / 2
+    return (low + high) / 2
+  }
+  const preview = time => {
+    const changed = ease !== made.ease || seconds !== made.seconds || fps !== made.fps
+    if (screen.classList.contains('previewing') && !changed) {
+      video.playbackRate = 1
+      video.play().catch(() => {})
+    }
+    screen.classList.toggle('previewing', changed)
+    render.disabled = !changed // 同じ設定で書き出し直しても、同じ動画になる
+    video.loop = !changed
+    if (!changed) return
+    const clock = t => made.seconds * inverse(made.ease, ease(Math.min(1, t))) // 動画のどの時刻を映すか
+    if (clock(time) < video.currentTime - 0.3) video.currentTime = clock(time) // 頭に戻ったとき
+    const rate = (clock(time + 0.25 / seconds) - video.currentTime) / 0.25 // 0.25 秒先で追いつく速さ
+    if (rate < 0.0625) video.pause() // これより遅くは再生できない
+    else {
+      video.playbackRate = Math.min(16, rate)
+      if (video.paused) video.play().catch(() => {})
+    }
+    const frame = Math.floor(time * seconds * fps)
+    if (frame === shown) return
+    shown = frame
+    canvas.width = video.videoWidth / 2
+    canvas.height = video.videoHeight / 2
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
+  }
+
+  form.querySelector('.revert').onclick = () => { // 書き出したときの設定に戻す
+    form.easing.value = made.easing
+    form.speed.value = made.speed
+    form.fps.value = made.fps
+    form.oninput()
+  }
+
   const animate = now => {
-    if (!dialog.open || dialog.dataset.stage !== 'settings') return
-    const time = Math.max(0, now - started) / 1000 % (seconds + 0.6) / seconds // 着いたら少し止まる
-    ball.style.left = `${at(path.length * ease(Math.min(1, time)))}%`
+    if (!dialog.open || !['settings', 'result'].includes(dialog.dataset.stage)) return
+    const time = Math.min(1, Math.max(0, now - started) / 1000 % (seconds + 0.6) / seconds) // 着いたら少し止まる
+    let along = ease(time)
+    if (dialog.dataset.stage === 'result') { // 動画があるときは、いま映っている場所に玉を置く。別々に動かすと、少しずつずれる
+      preview(time)
+      along = made.ease(Math.min(1, video.currentTime / made.seconds))
+    }
+    ball.style.left = `${at(path.length * along)}%`
     requestAnimationFrame(animate)
   }
 
@@ -251,23 +310,56 @@ function openMovie(stops) {
     if (event.submitter.value !== 'render') return
     event.preventDefault()
     dialog.dataset.stage = 'rendering'
+    abort = new AbortController()
     progress.removeAttribute('value')
+    left.value = 'Rendering…'
+    const began = performance.now()
+    let least = Infinity // 数字が戻らないよう、これまでの最小を下回ったときだけ書き換える
+    const onProgress = value => {
+      progress.value = value
+      // ここまでの速さで残りも進むとみなす。重い場所が後ろにあると、そこを抜けるまで数字が止まる
+      const s = Math.ceil((performance.now() - began) * (1 - value) / value / 1000)
+      if (s >= least) return
+      least = s
+      const parts = [[Math.floor(s / 3600), 'h'], [Math.floor(s / 60) % 60, 'm'], [s % 60, 's']]
+      left.value = `${parts.slice(parts.findIndex(([n], i) => n || i === 2)).map(part => part.join('')).join(' ')} remaining`
+    }
     try {
-      const movie = await renderMovie(time => path.at(path.length * ease(time)), seconds, value => progress.value = value, abort.signal)
+      const movie = await renderMovie(time => path.at(path.length * ease(time)), seconds, fps, onProgress, abort.signal)
+      discard()
+      made = { ease, seconds, fps, easing: form.easing.value, speed: form.speed.value }
       link.href = video.src = URL.createObjectURL(movie)
       link.download = `mandelbrot-z${stops[0].zoom.toFixed(2)}-z${stops.at(-1).zoom.toFixed(2)}.mp4`
       dialog.dataset.stage = 'result'
+      render.textContent = 'Rerender'
+      started = performance.now()
+      requestAnimationFrame(animate)
     }
     catch (error) {
-      if (abort.signal.aborted) return
+      if (!dialog.open) return
+      if (abort.signal.aborted) { // Cancel したら、書き出す前の画面に戻る。前の動画があれば、それも残っている
+        dialog.dataset.stage = made ? 'result' : 'settings'
+        started = performance.now()
+        requestAnimationFrame(animate)
+        return
+      }
       message.textContent = error.message
       dialog.dataset.stage = 'error'
     }
   }
-  dialog.onclose = () => {
-    abort.abort()
+  const discard = () => {
     URL.revokeObjectURL(video.src)
     video.removeAttribute('src')
+    video.loop = true
+    screen.classList.remove('previewing')
+  }
+  dialog.querySelector('.rendering').onsubmit = event => {
+    event.preventDefault()
+    abort.abort()
+  }
+  dialog.onclose = () => {
+    abort?.abort()
+    discard()
   }
   dialog.dataset.stage = 'settings'
   dialog.showModal()
