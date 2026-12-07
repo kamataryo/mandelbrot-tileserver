@@ -134,6 +134,8 @@ async function drawFrame(position, context, signal) {
     jump(position)
   }
   else map.jumpTo(camera)
+  // 傾いていなければ、下書きは細かいタイルの下に隠れて見えないので、計算させない。傾いていると、遠くは下書きで描く
+  map.setLayoutProperty('draft', 'visibility', camera.pitch ? 'visible' : 'none')
 
   const zoom = map.getZoom(), low = level(zoom - FADE), high = level(zoom + FADE)
   showFine([...new Set([low, high])])
