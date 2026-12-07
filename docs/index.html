@@ -103,6 +103,9 @@
         .download {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6.5' y='7.5' width='16' height='14' rx='2'/%3E%3Ccircle cx='11.25' cy='11.75' r='.75'/%3E%3Cpath d='m7 20 4-4 2.5 2.5L18 14l4.5 4.5'/%3E%3C/svg%3E");
         }
+        .julia { /* 円が数珠つなぎになった、c = -1 のジュリア集合 */
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2'%3E%3Ccircle cx='14.5' cy='14.5' r='4.5'/%3E%3Ccircle cx='7' cy='14.5' r='3'/%3E%3Ccircle cx='22' cy='14.5' r='3'/%3E%3C/svg%3E");
+        }
         .axis {
             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 29' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6.5v16M6.5 17h16m-13-8 2.5-2.5 2.5 2.5m5.5 5.5 2.5 2.5-2.5 2.5'/%3E%3C/svg%3E");
         }
@@ -374,6 +377,14 @@
                 `conic-gradient(${PALETTES[n].map(([t, ...rgb]) => `rgb(${rgb}) ${t}turn`)})`
         }
         const paletteSuffix = () => palette ? `/c${palette}` : ''
+        // ジュリア集合を描いているときは、その c を選んだ場所（ズームと位置）。マンデルブロ集合のときは null
+        let julia = null, juliaButton
+        const JULIA_MAX_ZOOM = 56 // ジュリア集合は倍精度だけで計算するので、これより深いと画素を見分けられない
+        function useJulia(place) {
+            julia = place
+            juliaButton?.setAttribute('aria-pressed', !!julia)
+        }
+        const juliaSuffix = () => julia ? `&julia=${Number(julia.x - CENTER) * 2 ** -Number(UNIT)},${Number(CENTER - julia.y) * 2 ** -Number(UNIT)}` : ''
         let root = { z: 0, x: 0n, y: 0n } // x, y は左上の、z + BLOCK におけるタイル番号
 
         const shift = (v, n) => n >= 0 ? v << BigInt(n) : v >> BigInt(-n)
@@ -397,15 +408,15 @@
             maxzoom,
         })
         const levels = () => [root.z ? BLOCK : 0, Math.min(24, MAX_TILE_ZOOM - root.z)]
-        const draft = () => source(`128&palette=${palette}`, ...levels())
-        const full = (z = level()) => source(`512&palette=${palette}`, Math.max(levels()[0], z - 2), z) // 傾けたとき、遠くは粗くてよい
-        const dem = () => ({ ...source('256&dem=1', ...levels()), type: 'raster-dem', tileSize: 1024, encoding: 'custom', redFactor: 1, greenFactor: 1 / 256, blueFactor: 1 / 65536, baseShift: 0 })
+        const draft = () => source(`128&palette=${palette}${juliaSuffix()}`, ...levels())
+        const full = (z = level()) => source(`512&palette=${palette}${juliaSuffix()}`, Math.max(levels()[0], z - 2), z) // 傾けたとき、遠くは粗くてよい
+        const dem = () => ({ ...source(`256&dem=1${juliaSuffix()}`, ...levels()), type: 'raster-dem', tileSize: 1024, encoding: 'custom', redFactor: 1, greenFactor: 1 / 256, blueFactor: 1 / 65536, baseShift: 0 })
         const layer = id => ({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0 } })
         const level = (zoom = map.getZoom()) => { // MapLibre がそのズームで使うタイルの z
             const [min, max] = levels()
             return Math.min(max, Math.max(min, Math.round(zoom + 1)))
         }
-        const zoomRange = () => [Math.max(root.z ? BLOCK : 0, OFFSET - root.z), Math.min(22, MAX_TILE_ZOOM - root.z - 1)]
+        const zoomRange = () => [Math.max(root.z ? BLOCK : 0, OFFSET - root.z), Math.min(22, MAX_TILE_ZOOM - root.z - 1, julia ? JULIA_MAX_ZOOM - root.z : Infinity)]
 
         // ---- 地図の中心と、本当の位置の変換 ----
         function getPosition() {
@@ -614,6 +625,17 @@
                     currentTarget.ariaPressed = axes
                     showAxes()
                 })
+                // 今の中心を c にしてジュリア集合を描く。もう一度押すと、c を選んだ場所に戻る
+                juliaButton = group.appendChild(document.createElement('button'))
+                juliaButton.type = 'button'
+                juliaButton.title = juliaButton.ariaLabel = 'Julia set'
+                juliaButton.innerHTML = '<span class="maplibregl-ctrl-icon julia"></span>'
+                juliaButton.addEventListener('click', () => {
+                    const place = julia
+                    useJulia(place ? null : getPosition())
+                    location.hash = toHash(place ? { ...place, bearing: 0, pitch: 0 } : { zoom: OFFSET + 1, x: CENTER, y: CENTER, bearing: 0, pitch: 0 })
+                })
+                useJulia(julia)
                 return group
             },
         }
@@ -684,7 +706,7 @@
                 const group = document.createElement('div')
                 group.className = 'maplibregl-ctrl maplibregl-ctrl-group home'
                 group.innerHTML = '<button type="button" class="maplibregl-ctrl-geolocate" title="Home" aria-label="Home"><span class="maplibregl-ctrl-icon"></span></button>'
-                group.firstChild.addEventListener('click', () => location.hash = `#${OFFSET + 1}/${2 ** (OFFSET + 12)}/${2 ** (OFFSET + 12)}` + paletteSuffix()) // 世界の真ん中。戻るボタンで元の場所に戻れる
+                group.firstChild.addEventListener('click', () => location.hash = toHash({ zoom: OFFSET + 1, x: CENTER, y: CENTER, bearing: 0, pitch: 0 })) // 世界の真ん中。戻るボタンで元の場所に戻れる
                 return group
             },
         }
@@ -729,11 +751,15 @@
         }
 
         // ---- URL ----
-        // #ズーム/x/y/回転/傾き/c色。x と y は、そのズームより 12 段細かいタイルの番号。回転も傾きも 0 なら省く。色も、最初の並びなら省く
+        // #ズーム/x/y/回転/傾き/jズーム,x,y/c色。x と y は、そのズームより 12 段細かいタイルの番号。回転も傾きも 0 なら省く。色も、最初の並びなら省く。
+        // j のあとは、ジュリア集合を描いているときの c を選んだ場所
         function toHash({ zoom, x, y, bearing, pitch }) {
-            const z = zoom.toFixed(2), [px, py] = [x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))
+            const place = ({ zoom, x, y }) => {
+                const z = zoom.toFixed(2)
+                return [z, ...[x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))]
+            }
             const angles = [((bearing + 180) % 360 + 360) % 360 - 180, pitch].map(v => Number(v.toFixed(1)))
-            return '#' + [z, px, py, ...angles.some(Boolean) ? angles : []].join('/') + paletteSuffix()
+            return '#' + [...place({ zoom, x, y }), ...angles.some(Boolean) ? angles : []].join('/') + (julia ? `/j${place(julia)}` : '') + paletteSuffix()
         }
         // 位置を複素数にする。虚部は上が正。桁数は、そのズームの 1 画素を見分けられるだけ
         function toComplex({ zoom, x, y }) {
@@ -747,7 +773,7 @@
         function save() {
             const position = { ...getPosition(), bearing: map.getBearing(), pitch: map.getPitch() }, { zoom } = position
             history.replaceState(null, '', toHash(position))
-            document.title = `Mandelbrot Map z${Math.round(zoom)}`
+            document.title = `${julia ? 'Julia' : 'Mandelbrot'} Map z${Math.round(zoom)}`
             track()
             if (isApp) try { localStorage.place = location.hash } catch {} // 保存を禁じられていても、地図は動かす
         }
@@ -757,11 +783,20 @@
             try { if (isApp && !location.hash && localStorage.place) history.replaceState(null, '', localStorage.place) } catch {}
         }
         function load(hash = location.hash) {
-            const match = hash.match(/^#(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})(?:\/(-?\d{1,3}(?:\.\d+)?)\/(\d{1,2}(?:\.\d+)?))?(?:\/c(\d))?$/)
-            if (!match || match[1] < OFFSET) return { zoom: OFFSET + 1, x: 1n << BITS - 1n, y: 1n << BITS - 1n, bearing: 0, pitch: 0, palette: 0 }
-            const zoom = Math.min(Number(match[1]), MAX_TILE_ZOOM - 1), bits = BITS - BigInt(Math.floor(match[1]) + 12)
-            const [x, y] = match.slice(2, 4).map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
-            return { zoom, x, y, bearing: Number(match[4] ?? 0), pitch: Math.min(60, match[5] ?? 0), palette: match[6] in PALETTES ? Number(match[6]) : 0 }
+            const P = String.raw`(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})`
+            const match = hash.match(new RegExp(String.raw`^#${P}(?:\/(-?\d{1,3}(?:\.\d+)?)\/(\d{1,2}(?:\.\d+)?))?(?:\/j${P.replaceAll('\\/', ',')})?(?:\/c(\d))?$`))
+            const place = (z, ...xy) => {
+                const zoom = Math.min(Number(z), MAX_TILE_ZOOM - 1), bits = BITS - BigInt(Math.floor(z) + 12)
+                const [x, y] = xy.map(v => BigInt(v) << bits).map(v => v >> BITS ? (1n << BITS) - 1n : v)
+                return { zoom, x, y }
+            }
+            const julia = match?.[6] >= OFFSET ? place(...match.slice(6, 9)) : null
+            if (!match || match[1] < OFFSET) return { zoom: OFFSET + 1, x: CENTER, y: CENTER, bearing: 0, pitch: 0, palette: 0, julia }
+            const { zoom, x, y } = place(...match.slice(1, 4))
+            return {
+                zoom: julia ? Math.min(zoom, JULIA_MAX_ZOOM) : zoom, x, y, bearing: Number(match[4] ?? 0), pitch: Math.min(60, match[5] ?? 0),
+                palette: match[9] in PALETTES ? Number(match[9]) : 0, julia,
+            }
         }
 
         // ---- 計算済みのタイル ----
@@ -788,10 +823,10 @@
                     resolve({ data: png.slice(0) }) // 渡したものは MapLibre のものになるので、写しを渡す
                 }
                 if (cache.has(url)) return answer(cache.get(url))
-                const [z, x, y, size, palette, dem] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)(?:&palette=(\d+))?(&dem=1)?$/).slice(1)
+                const [z, x, y, size, palette, dem, jr, ji] = url.match(/(\d+)\/(\d+)\/(\d+)\.png\?size=(\d+)(?:&palette=(\d+))?(&dem=1)?(?:&julia=([^,&]+),([^,&]+))?$/).slice(1)
                 const { port1, port2 } = new MessageChannel()
                 port1.onmessage = ({ data }) => data ? answer(data) : reject(new DOMException('', 'AbortError'))
-                enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size), dem: !!dem, palette: Number(palette ?? 0) }, port2)
+                enqueue({ z: Number(z), x: BigInt(x), y: BigInt(y), size: Number(size), dem: !!dem, palette: Number(palette ?? 0), julia: jr && [Number(jr), Number(ji)] }, port2)
             }))
         }
 
@@ -830,6 +865,7 @@
             serveTiles(maplibregl, enqueue)
             resume()
             usePalette(load().palette)
+            useJulia(load().julia)
             const camera = locate(load()), [minZoom, maxZoom] = zoomRange()
             map = new maplibregl.Map({
                 container: 'map', transformRequest, centerClampedToGround: false, minZoom, maxZoom, ...camera,
@@ -876,12 +912,13 @@
                 if (!coord || !source?.tiles) return // 目盛りや座標軸のソースにはタイルの URL がない
                 const { z, x, y } = coord.canonical
                 const { url } = transformRequest(source.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y))
-                cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}${job.dem ? '&dem=1' : `&palette=${job.palette}`}`)
+                cancel(job => url === `${TILES}${job.z}/${job.x}/${job.y}.png?size=${job.size}${job.dem ? '&dem=1' : `&palette=${job.palette}`}${job.julia ? `&julia=${job.julia}` : ''}`)
             })
             addEventListener('hashchange', () => {
                 if (rendering) return // 書き出しが終わったときに、その URL へ移る
                 rise = 0
                 if (!recording) usePalette(load().palette) // 録画の途中では色を変えない
+                useJulia(load().julia)
                 switchRoot(load(), save)
             })
         }

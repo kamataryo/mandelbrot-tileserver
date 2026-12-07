@@ -18,7 +18,8 @@ const MIN_ITER = 1024, MAX_ITER = 2 ** 20
  * @param {number} size 一辺の画素数
  * @param {number} margin タイルの外側にも、この画素数だけ広げて計算する。広げたあとの一辺は PART の倍数
  */
-function* iterations(z, x, y, size, margin = 0) {
+function* iterations(z, x, y, size, margin = 0, julia) {
+  if (julia) return yield* juliaIterations(z, x, y, size, margin, julia)
   const bits = Math.ceil((z + 9 + 64) / 32) * 32
   const length = BigInt(WORLD) << BigInt(bits - z), origin = BigInt(WORLD / 2) << BigInt(bits)
   const cx = x * length - origin + length / 2n, cy = y * length - origin + length / 2n
@@ -73,6 +74,60 @@ function* iterations(z, x, y, size, margin = 0) {
   return result
 }
 
+// ---- ジュリア集合 ----
+// c を固めて、出発点 z のほうをタイルの画素にする。倍精度だけで計算するので、深くは潜れない（index.html の JULIA_MAX_ZOOM）
+const JULIA_BAILOUT = 2 ** 16 // kernel.js と同じ。色がつながるように
+
+/** iterations と同じ形の結果。julia は c の [実部, 虚部]（虚部は上が正） */
+function* juliaIterations(z, x, y, size, margin, [cr, ci]) {
+  const bits = Math.ceil((z + 9 + 64) / 32) * 32
+  const length = BigInt(WORLD) << BigInt(bits - z), origin = BigInt(WORLD / 2) << BigInt(bits)
+  const spacing = WORLD * 2 ** -z / size, side = size + margin * 2
+  const left = Number(x * length - origin) * 2 ** -bits - margin * spacing
+  const top = -Number(y * length - origin) * 2 ** -bits + margin * spacing // タイルの番号は下へ増え、虚部は上が正
+  const attracted = (spacing / 1024) ** 2 // 画素がここまで縮んだら、引き込まれる周期軌道がある（発散しない）
+  let max = MIN_ITER
+  const at = (i, j) => {
+    let a = left + (i + 0.5) * spacing, b = top - (j + 0.5) * spacing, slope = 1, ma = NaN, mb = NaN
+    for (let n = 0; n < max; n++) {
+      const a2 = a * a, b2 = b * b, r = a2 + b2
+      if (r > JULIA_BAILOUT) return Math.max(0, n + 1 - Math.log2(Math.log2(r) / 2))
+      slope *= 4 * r
+      if (slope < attracted || (a === ma && b === mb)) return -max // 縮んだか、全く同じ値に戻った
+      if ((n & n - 1) === 0) { ma = a; mb = b }
+      b = 2 * a * b + ci
+      a = a2 - b2 + cr
+    }
+    return -max
+  }
+  // 反復の上限は、iterations と同じように 8 画素おきに試して決める
+  const limit = Math.min(MAX_ITER, MIN_ITER * 2 ** ((z - OFFSET) / 3))
+  for (;; max *= 4) {
+    yield
+    let count = 0, inside = 0, late = 0
+    for (let j = 0; j < side; j += 8) for (let i = 0; i < side; i += 8) {
+      const v = at(i, j)
+      count++
+      if (v < 0) inside++
+      else if (v > max / 2) late++
+    }
+    if (max >= limit || inside === 0 || (inside < count && late <= (count - inside) / 100)) break
+  }
+  // PART 画素四方ずつ、縁を先に計算する。縁がすべて内側なら、中も内側（詰まったジュリア集合にも穴がない）
+  const result = new Float32Array(side * side)
+  for (let top0 = 0; top0 < side; top0 += PART) for (let left0 = 0; left0 < side; left0 += PART) {
+    yield
+    const right = Math.min(side, left0 + PART) - 1, bottom = Math.min(side, top0 + PART) - 1
+    let solid = true
+    for (let j = top0; j <= bottom; j++) for (let i = left0; i <= right; i++) {
+      if (i !== left0 && i !== right && j !== top0 && j !== bottom) continue
+      if ((result[j * side + i] = at(i, j)) >= 0) solid = false
+    }
+    for (let j = top0 + 1; j < bottom; j++) for (let i = left0 + 1; i < right; i++) result[j * side + i] = solid ? -max : at(i, j)
+  }
+  return result
+}
+
 const COLORS = PALETTES.map(stops => Uint32Array.from({ length: 4096 }, (_, i) => {
   const t = i / 4096, k = stops.findIndex(s => s[0] > t), a = stops[k - 1], b = stops[k]
   const [r, g, bl] = [1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))
@@ -88,11 +143,11 @@ const color = (v, palette) => v < 0 ? 0xff000000 : COLORS[palette][Math.sqrt(v) 
 // ぼかして大まかな起伏だけにする。隣のタイルと段差ができないよう、MARGIN だけ外側まで計算しておく
 const MARGIN = 32, BLUR = 3
 
-function* heights(z, x, y, size) {
-  const side = size + MARGIN * 2, values = yield* iterations(z, x, y, size, MARGIN)
+function* heights(z, x, y, size, julia) {
+  const side = size + MARGIN * 2, values = yield* iterations(z, x, y, size, MARGIN, julia)
   if (values.every(v => v < 0)) { // 内側だけのタイルは、上の段のタイルの 4 分の 1 を引き伸ばす
     if (z === 0) return new Float32Array(size * size)
-    const parent = yield* heights(z - 1, x >> 1n, y >> 1n, size), left = Number(x & 1n) * size, top = Number(y & 1n) * size
+    const parent = yield* heights(z - 1, x >> 1n, y >> 1n, size, julia), left = Number(x & 1n) * size, top = Number(y & 1n) * size
     return parent.map((_, k) => parent[(top + (k / size | 0) >> 1) * size + (left + k % size >> 1)])
   }
   let h = values.map(v => v < 0 ? NaN : Math.log2(v + 2))
@@ -148,8 +203,8 @@ const breathe = () => new Promise(resolve => {
 })
 
 /** PNG の ArrayBuffer。途中で isCancelled() が true になったら null */
-async function tile({ z, x, y, size, dem, palette = 0 }, isCancelled = () => false) {
-  const steps = dem ? heights(z, x, y, size) : iterations(z, x, y, size)
+async function tile({ z, x, y, size, dem, palette = 0, julia }, isCancelled = () => false) {
+  const steps = dem ? heights(z, x, y, size, julia) : iterations(z, x, y, size, 0, julia)
   let step
   while (!(step = steps.next()).done) {
     await breathe()

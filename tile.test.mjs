@@ -118,3 +118,13 @@ test('集合から遠く離れたタイルも、集合ごと収める粗いタ�
   const at = (re, im) => coarse[Math.round(im * 32) * 512 + Math.round(re * 32)]
   assert.ok(at(0.1, 0.1) < 0 && at(1, 1) > at(8, 8) && at(8, 8) >= 0)
 })
+
+test('ジュリア集合の上下が正しい: ウサギの c では、z = c は内側で、その共役は外側', () => {
+  const c = [-0.1225611668766536, 0.7448617666197442], world = 2 ** 21 // z = 22 のタイルの一辺は 1
+  const at = (a, b) => {
+    const i = Math.floor(a + world), j = Math.floor(world - b), v = finish(globalThis.iterations(22, BigInt(i), BigInt(j), 256, 0, c))
+    return v[Math.floor((world - b - j) * 256) * 256 + Math.floor((a + world - i) * 256)]
+  }
+  assert.ok(at(c[0], c[1]) < 0, 'z = c')
+  assert.ok(at(c[0], -c[1]) >= 0, 'z = c の共役')
+})
