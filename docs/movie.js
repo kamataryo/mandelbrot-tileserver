@@ -25,7 +25,7 @@ const fromPixels = (pixels, zoom) => BigInt(Math.round(pixels / 512 * 2 ** (Numb
 function createPath(stops, screen) {
   const points = []
   for (const stop of stops) {
-    const last = points.at(-1), next = { ...stop }
+    const last = points.at(-1), next = { ...stop, stop }
     if (last) {
       next.bearing = last.bearing + ((stop.bearing - last.bearing) % 360 + 540) % 360 - 180 // 近いほうへ回る
       const zoom = Math.min(last.zoom, next.zoom)
@@ -40,9 +40,10 @@ function createPath(stops, screen) {
     points.push(next)
   }
 
-  const legs = []
+  const legs = [], passes = [0] // passes は、points のそれぞれを通る道のり
   let total = 0
   points.slice(1).forEach((b, i) => {
+    passes[i + 1] = total
     const a = points[i], depth = b.zoom - a.zoom, D = Math.abs(depth), zoom = Math.min(a.zoom, b.zoom)
     const stretch = D < 1e-6 ? 1 : D * Math.LN2 / (1 - 2 ** -D) // ズームしながら動くとき、画面の上での動きは一定になる
     const move = {
@@ -52,12 +53,13 @@ function createPath(stops, screen) {
     const length = Math.max(D, Math.hypot(move.x, move.y) / screen * 2, Math.abs(move.bearing) / 60, Math.abs(move.pitch) / 30)
     if (!length) return
     legs.push({ a, b, move, length, start: total })
-    total += length
+    passes[i + 1] = total += length
   })
 
   return {
     length: total,
     marks: [...legs.map(leg => leg.start), total],
+    stops: stops.map(stop => passes[points.findIndex(point => point.stop === stop)]), // 記録した場所のそれぞれを通る道のり
 
     /** 道のり u での居場所 */
     at(u) {
@@ -82,6 +84,24 @@ function createPath(stops, screen) {
       }
     },
   }
+}
+
+/**
+ * 動画の各コマがどこを映しているかを、1 行に 1 つの JSON で書く。1 行めは動画全体のことで、2 行めからが 1 コマずつ。
+ * stop は、stops（録画した場所）のうち最後に通り過ぎたものの番号
+ */
+function describeMovie(stops, path, ease, easing, seconds, fps) {
+  const frames = Math.max(1, Math.round(seconds * fps)), url = position => location.origin + location.pathname + toHash(position)
+  const lines = [{ fps, frames: frames + 1, easing, stops: stops.map(url) }]
+  for (let k = 0; k <= frames; k++) {
+    const u = path.length * ease(k / frames), camera = path.at(u)
+    lines.push({
+      frame: k, time: Number((k / fps).toFixed(6)), stop: path.stops.findLastIndex(passed => passed <= u),
+      zoom: Number(camera.zoom.toFixed(4)), ...toComplex(camera),
+      bearing: Number(camera.bearing.toFixed(2)), pitch: Number(camera.pitch.toFixed(2)), url: url(camera),
+    })
+  }
+  return lines.map(line => JSON.stringify(line) + '\n').join('')
 }
 
 // ---- 録画 ----
@@ -229,8 +249,8 @@ async function renderMovie(cameraAt, seconds, fps, onProgress, signal) {
 function openMovie(stops) {
   const dialog = document.querySelector('dialog'), form = dialog.querySelector('form')
   const { clientWidth, clientHeight } = map.getContainer(), path = createPath(stops, Math.max(clientWidth, clientHeight))
-  const [ball, progress, left, screen, video, canvas, link, message] =
-    ['.ball', 'progress', '.rendering output', '.screen', 'video', '.screen canvas', 'a', '.message'].map(s => dialog.querySelector(s))
+  const [ball, progress, left, screen, video, canvas, link, frames, message] =
+    ['.ball', 'progress', '.rendering output', '.screen', 'video', '.screen canvas', 'a', '.frames', '.message'].map(s => dialog.querySelector(s))
   let abort // 書き出しを途中でやめるためのもの。書き出すたびに作る
 
   const curve = f => Array.from({ length: 49 }, (_, k) => `${4 + k / 3},${(19 - 14 * f(k / 48)).toFixed(2)}`).join(' ')
@@ -332,7 +352,10 @@ function openMovie(stops) {
       discard()
       made = { ease, seconds, fps, easing: form.easing.value, speed: form.speed.value }
       link.href = video.src = URL.createObjectURL(movie)
-      link.download = `mandelbrot-z${stops[0].zoom.toFixed(2)}-z${stops.at(-1).zoom.toFixed(2)}.mp4`
+      const name = `mandelbrot-z${stops[0].zoom.toFixed(2)}-z${stops.at(-1).zoom.toFixed(2)}`
+      link.download = `${name}.mp4`
+      frames.href = URL.createObjectURL(new Blob([describeMovie(stops, path, ease, made.easing, seconds, fps)], { type: 'application/jsonl' }))
+      frames.download = `${name}.jsonl`
       dialog.dataset.stage = 'result'
       render.textContent = 'Rerender'
       started = performance.now()
@@ -352,6 +375,7 @@ function openMovie(stops) {
   }
   const discard = () => {
     URL.revokeObjectURL(video.src)
+    URL.revokeObjectURL(frames.href)
     video.removeAttribute('src')
     video.loop = true
     screen.classList.remove('previewing')

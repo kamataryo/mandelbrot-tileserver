@@ -144,6 +144,14 @@
             width: 124px; /* 入れ替わっても、隣の Render が動かないように揃える */
             padding: 8px 12px;
         }
+        dialog a.frames { /* 各コマの場所を書いたファイル。Download の下に小さく置く */
+            justify-self: end;
+            margin-top: -8px;
+            padding: 0;
+            background: none;
+            font-size: 12px;
+            text-decoration: underline;
+        }
         dialog :is(a, .revert) svg {
             width: 20px;
             height: 20px;
@@ -317,6 +325,7 @@
                 <button type="button" class="revert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 4 10l4 4M4 10h10a5 5 0 0 1 0 10h-3"/></svg>Revert</button>
                 <a class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14"/></svg>Download</a>
             </footer>
+            <a class="frames">Frames (.jsonl)</a>
         </form>
         <form method="dialog" class="rendering">
             <progress aria-label="Rendering"></progress>
@@ -339,6 +348,8 @@
         const HOME = 12 // 切り出した直後のズーム
         const BITS = 1000n // 位置の小数部のビット数。世界全体を 1 とする
         const OFFSET = 20 // 世界は集合よりずっと広い（tile.js）。集合が画面に収まるズームがこの値で、これより引けない
+        const CENTER = 1n << BITS - 1n // 原点の位置
+        const UNIT = BITS - 2n - BigInt(OFFSET) // c の 1 は、位置では 2 の UNIT 乗
         const TILES = 'mandelbrot://tiles/' // この URL への要求は、serveTiles が受ける
 
         let map
@@ -533,9 +544,8 @@
         const gridDigits = zoom => Math.max(0, Math.floor(Math.log10(pixels(zoom) / MIN_GAP))) // 線は 10 の -gridDigits 乗おき
         const gridData = () => {
             const { zoom, x, y } = getPosition(), digits = gridDigits(zoom), scale = 10n ** BigInt(digits)
-            const unit = BITS - 2n - BigInt(OFFSET), origin = 1n << BITS - 1n
-            const nearest = v => ((v - origin) * scale >> unit) / 10n * 10n // 画面の中心に近い、10 本めの線の番号
-            const at = k => origin + (k << unit) / scale
+            const nearest = v => ((v - CENTER) * scale >> UNIT) / 10n * 10n // 画面の中心に近い、10 本めの線の番号
+            const at = k => CENTER + (k << UNIT) / scale
             const count = Math.ceil(REACH / (pixels(Math.floor(zoom)) / 10 ** digits) / 10) * 10
             const lngs = [], lats = []
             for (let d = -count; d <= count; d++) {
@@ -700,11 +710,23 @@
 
         // ---- URL ----
         // #ズーム/x/y/回転/傾き/c色。x と y は、そのズームより 12 段細かいタイルの番号。回転も傾きも 0 なら省く。色も、最初の並びなら省く
+        function toHash({ zoom, x, y, bearing, pitch }) {
+            const z = zoom.toFixed(2), [px, py] = [x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))
+            const angles = [((bearing + 180) % 360 + 360) % 360 - 180, pitch].map(v => Number(v.toFixed(1)))
+            return '#' + [z, px, py, ...angles.some(Boolean) ? angles : []].join('/') + paletteSuffix()
+        }
+        // 位置を複素数にする。虚部は上が正。桁数は、そのズームの 1 画素を見分けられるだけ
+        function toComplex({ zoom, x, y }) {
+            const digits = Math.max(3, Math.ceil((zoom - OFFSET) * Math.log10(2)) + 4)
+            const decimal = v => {
+                const scale = 10n ** BigInt(digits), n = (v < 0n ? -v : v) * scale + (1n << UNIT - 1n) >> UNIT // 四捨五入
+                return `${v < 0n && n ? '-' : ''}${n / scale}.${String(n % scale).padStart(digits, '0')}`
+            }
+            return { re: decimal(x - CENTER), im: decimal(CENTER - y) }
+        }
         function save() {
-            const { zoom, x, y } = getPosition(), z = zoom.toFixed(2)
-            const [px, py] = [x, y].map(v => v >> BITS - BigInt(Math.floor(z) + 12))
-            const angles = [map.getBearing(), map.getPitch()].map(v => Number(v.toFixed(1)))
-            history.replaceState(null, '', '#' + [z, px, py, ...angles.some(Boolean) ? angles : []].join('/') + paletteSuffix())
+            const position = { ...getPosition(), bearing: map.getBearing(), pitch: map.getPitch() }, { zoom } = position
+            history.replaceState(null, '', toHash(position))
             document.title = `Mandelbrot Map z${Math.round(zoom)}`
             track()
             if (isApp) try { localStorage.place = location.hash } catch {} // 保存を禁じられていても、地図は動かす
