@@ -174,6 +174,11 @@
             box-shadow: 0 0 0 1px #0006, 0 1px 3px #0006;
             cursor: grab;
         }
+        #palettes .stop:first-of-type { /* 頭の点はいつも位置 0 で、動かせない。縁の白黒をほかの点と逆にし、影を付けずに留めてあるように見せる */
+            border-color: #333;
+            box-shadow: 0 0 0 2px #fff, 0 0 0 3px #0003;
+            cursor: pointer;
+        }
         #palettes .trash { /* 点を動かしている間だけ、真ん中に出す。点が重なったら濃くし、離すと消す */
             position: absolute;
             top: 50%;
