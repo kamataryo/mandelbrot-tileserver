@@ -1,13 +1,19 @@
 # 共有したリンクのカードの絵を描く Lambda（og.mjs）と、描いた絵を置く S3（issue #3）。Cloudflare の Worker からだけ呼ぶ。
-# 公開: terraform -chdir=aws init && terraform -chdir=aws apply（state は手元の aws/terraform.tfstate）
+# 公開: terraform -chdir=aws init -plugin-dir=providers && terraform -chdir=aws apply（state は手元の aws/terraform.tfstate）
 # 関数 URL と鍵を Worker に渡す:
 #   terraform -chdir=aws output -raw url | wrangler secret put OG_URL
 #   terraform -chdir=aws output -raw key | wrangler secret put OG_KEY
+#
+# プロバイダーはレジストリから取らず、aws/providers（Git では追わない）に置いた手元の実物から入れる。
+# 2026 年 12 月 5 日に HashiCorp のリリース用の鍵が漏れた恐れがあり、署名が正しくても新しい版や配布物を信じられないため。
+# 置いたのは、ほかのプロジェクトが侵害より前に取ってきたもので、Apple のコード署名の時刻（Apple のサーバーが刻む）で、
+# 侵害より前に HashiCorp が作ったものだと確かめた（codesign -dvv で Timestamp、codesign --verify --strict で改変なし）。
+# 版を上げるのは、HashiCorp が鍵を替え終えたと言ってから
 terraform {
   required_providers {
-    aws     = { source = "hashicorp/aws", version = "~> 6.0" }
-    archive = { source = "hashicorp/archive", version = "~> 2.0" }
-    random  = { source = "hashicorp/random", version = "~> 3.0" }
+    aws     = { source = "hashicorp/aws", version = "6.69.1" }    # 署名 2026-10-16
+    archive = { source = "hashicorp/archive", version = "2.8.1" } # 署名 2026-09-11
+    random  = { source = "hashicorp/random", version = "3.9.0" }  # 署名 2026-05-13
   }
 }
 
