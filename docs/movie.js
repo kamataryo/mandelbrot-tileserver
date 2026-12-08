@@ -91,7 +91,7 @@ function createPath(stops, screen) {
  * stop は、stops（録画した場所）のうち最後に通り過ぎたものの番号
  */
 function describeMovie(stops, path, ease, easing, seconds, fps) {
-  const frames = Math.max(1, Math.round(seconds * fps)), url = position => location.origin + location.pathname + toHash(position)
+  const frames = Math.max(1, Math.round(seconds * fps)), url = position => location.origin + toPath(position)
   const lines = []
   for (let k = 0; k <= frames; k++) {
     const u = path.length * ease(k / frames), camera = path.at(u)
@@ -105,21 +105,21 @@ function describeMovie(stops, path, ease, easing, seconds, fps) {
 }
 
 // ---- 録画 ----
-let recording // 通った URL のハッシュ。時刻は記録しない
+let recording // 通った URL のパス。時刻は記録しない
 function track() {
-  if (recording && recording.at(-1) !== location.hash) recording.push(location.hash)
+  if (recording && recording.at(-1) !== location.pathname) recording.push(location.pathname)
 }
 function toggleRecording({ currentTarget: button }) {
   map.stop()
-  const hashes = recording
-  recording = hashes ? undefined : []
+  const paths = recording
+  recording = paths ? undefined : []
   track()
   button.title = button.ariaLabel = recording ? 'Stop recording' : 'Record'
   button.firstChild.classList.toggle('recording', !!recording)
   document.querySelector('.palette button').disabled = !!recording // 動画の途中で色が変わらないように
   juliaButton.disabled = !!recording // マンデルブロ集合とジュリア集合も行き来しない
   useJulia(julia) // 十字を出していたら消す
-  if (hashes?.length > 1) openMovie(hashes.map(hash => load(hash)))
+  if (paths?.length > 1) openMovie(paths.map(path => load(path)))
 }
 
 // ---- 書き出し ----
@@ -191,7 +191,7 @@ async function drawFrame(position, context, signal) {
 /** cameraAt(0 〜 1) の景色を MP4 にする */
 async function renderMovie(cameraAt, seconds, fps, onProgress, signal) {
   const { Output, Mp4OutputFormat, BufferTarget, CanvasSource, Quality, getFirstEncodableVideoCodec } =
-    await import('./vendor/mediabunny-1.65.2/mediabunny.min.mjs')
+    await import('/vendor/mediabunny-1.65.2/mediabunny.min.mjs')
   const container = map.getContainer(), { clientWidth, clientHeight } = container
   // 2 だと、縮小したタイルの画像が切り替わるズームと、タイルの段が替わるズームが重なり、絵が急に細かくなる
   const ratio = Math.max(2.5, devicePixelRatio)
