@@ -74,6 +74,10 @@ web_modules/
 .env
 .env.test
 
+# wrangler の手元のキャッシュと、wrangler dev で使うシークレット
+.wrangler/
+.dev.vars*
+
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache
