@@ -112,6 +112,72 @@
             border-radius: 50%;
             scale: 0.5;
         }
+        .palette button {
+            anchor-name: --palette;
+        }
+        #palettes { /* 色の並びを選び、輪の上で作る */
+            padding: 12px;
+            border: 0;
+            border-radius: 12px;
+            box-shadow: 0 0 0 2px #0000001a;
+        }
+        @supports (position-area: bottom) { /* 色のボタンの下に開く。使えないブラウザでは、画面の真ん中に開く */
+            #palettes {
+                inset: auto;
+                margin: 8px 0;
+                position-anchor: --palette;
+                position-area: bottom span-left;
+                position-try-fallbacks: left span-bottom, left span-top;
+            }
+        }
+        #palettes .presets {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 12px;
+        }
+        #palettes .presets button {
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        #palettes .presets button[aria-pressed=true] {
+            outline: 2px solid #333;
+            outline-offset: 2px;
+        }
+        #palettes .editor {
+            position: relative;
+            width: 200px;
+            height: 200px;
+            touch-action: none;
+        }
+        #palettes .ring { /* 輪の空いたところを押すと、点が増える */
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            mask: radial-gradient(closest-side, transparent calc(100% - 28px), #000 calc(100% - 27px));
+            cursor: copy;
+        }
+        #palettes :is(.stop, input) { /* 輪の上の点。輪に沿って動かし、押すと色を選び、輪の外へ出すと消える */
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            box-sizing: border-box;
+            width: 24px;
+            height: 24px;
+            margin: -12px;
+            padding: 0;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            box-shadow: 0 0 0 1px #0006, 0 1px 3px #0006;
+            cursor: grab;
+        }
+        #palettes input { /* 点の色を選ぶ。選ぶ画面が点のそばに出るよう、点に重ねておく */
+            opacity: 0;
+            pointer-events: none;
+        }
         @media (display-mode: standalone) { /* ホーム画面から開くと、上は時計の帯の影が、下は画面の角とホームの線がかかるので、内へ寄せる */
             .maplibregl-ctrl-top-left, .maplibregl-ctrl-top-right {
                 top: 12px;
@@ -377,6 +443,10 @@
             <button title="Close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
         </form>
     </dialog>
+    <div id="palettes" popover aria-label="Colors">
+        <div class="presets"></div>
+        <div class="editor"><div class="ring"></div><input type="color" tabindex="-1" aria-hidden="true"></div>
+    </div>
     <script src="/palettes.js"></script>
     <script src="/movie.js"></script>
     <script>
@@ -398,9 +468,10 @@
         function usePalette(text) {
             palette = text
             document.documentElement.style.setProperty('--key', keyColor(text))
-            if (paletteButton) paletteButton.firstChild.style.background = // 色の並びを、ひと回りの輪にして見せる
-                `conic-gradient(${parsePalette(text).map(([t, ...rgb]) => `rgb(${rgb}) ${t}turn`)})`
+            if (paletteButton) paletteButton.firstChild.style.background = conic(parsePalette(text))
+            for (const button of document.querySelectorAll('#palettes .presets button')) button.ariaPressed = button.value === text
         }
+        const conic = stops => `conic-gradient(${stops.map(([t, ...rgb]) => `rgb(${rgb}) ${t}turn`)})` // 色の並びを、ひと回りの輪にして見せる
         const paletteSuffix = () => { // 名前付きの並びは番号で、それ以外はそのまま。最初の並びなら省く
             const n = PALETTES.findIndex(({ text }) => text === palette)
             return n === 0 ? '' : n > 0 ? `/c${n}` : `/c=${palette}`
@@ -756,16 +827,112 @@
             onAdd() {
                 const group = document.createElement('div')
                 group.className = 'maplibregl-ctrl maplibregl-ctrl-group palette'
-                group.innerHTML = '<button type="button" title="Color" aria-label="Color"><span class="maplibregl-ctrl-icon"></span></button>'
+                group.innerHTML = '<button type="button" title="Color" aria-label="Color" popovertarget="palettes"><span class="maplibregl-ctrl-icon"></span></button>'
                 paletteButton = group.firstChild
-                paletteButton.addEventListener('click', () => {
-                    usePalette(PALETTES[(PALETTES.findIndex(({ text }) => text === palette) + 1) % PALETTES.length].text) // 名前付きでない並びからは、最初の並びへ
-                    switchRoot(undefined, save) // 色は計算のときに決まるので、タイルを読み直す
-                })
                 usePalette(palette)
                 return group
             },
         }
+        // ---- 色の並びを選び、作る ----
+        // 色のボタンで開く。名前付きの並びを選ぶか、輪の上の点で並びを作る。地図に反映するのは、指を離したときと、色を選び終えたとき
+        const editor = document.querySelector('#palettes .editor'), [ring, picker] = editor.children
+        const handles = editor.getElementsByClassName('stop')
+        const RADIUS = 100, BAND = 28, GAP = 0.01 // 輪の外側の半径と太さ（px）。点どうしの位置の最小の差
+        let stops = [], drag, dragged // 作っている並び（頭の点の位置はいつも 0）。動かしている点。直前に動かしたか
+        let picking // 色を選んでいる点の番号
+        for (const [n, { text }] of PALETTES.entries()) {
+            const button = document.querySelector('#palettes .presets').appendChild(document.createElement('button'))
+            Object.assign(button, { type: 'button', value: text, ariaLabel: `Palette ${n + 1}` })
+            button.style.background = conic(parsePalette(text))
+            button.addEventListener('click', () => {
+                stops = parsePalette(text).slice(0, -1)
+                drawEditor()
+                applyStops()
+            })
+        }
+        function drawEditor() {
+            ring.style.background = conic([...stops, [1, ...stops[0].slice(1)]])
+            while (handles.length > stops.length) handles[handles.length - 1].remove()
+            while (handles.length < stops.length) Object.assign(editor.appendChild(document.createElement('button')), { type: 'button', className: 'stop' })
+            stops.forEach(([t, ...rgb], k) => {
+                const r = RADIUS - BAND / 2
+                Object.assign(handles[k].style, {
+                    translate: `${Math.sin(t * 2 * Math.PI) * r}px ${-Math.cos(t * 2 * Math.PI) * r}px`,
+                    background: `rgb(${rgb})`, opacity: drag?.removing && k === drag.index ? 0.3 : '',
+                })
+                handles[k].ariaLabel = `Color ${k + 1}`
+            })
+        }
+        function applyStops() {
+            const text = toPaletteText(stops)
+            if (text === palette) return
+            usePalette(text)
+            switchRoot(undefined, save) // 色は計算のときに決まるので、タイルを読み直す
+        }
+        const polar = ({ clientX, clientY }) => { // 輪の中心から見た向き（上から時計回りに 0 〜 1）と距離
+            const { left, top, width, height } = editor.getBoundingClientRect(), dx = clientX - left - width / 2, dy = clientY - top - height / 2
+            return { t: (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1, distance: Math.hypot(dx, dy) }
+        }
+        document.getElementById('palettes').addEventListener('toggle', ({ newState }) => {
+            if (newState !== 'open') return
+            stops = parsePalette(palette).slice(0, -1)
+            drawEditor()
+        })
+        editor.addEventListener('pointerdown', event => {
+            dragged = false
+            const index = [...handles].indexOf(event.target)
+            if (index >= 0) {
+                event.target.setPointerCapture(event.pointerId)
+                drag = { index, x: event.clientX, y: event.clientY }
+                return
+            }
+            // 輪の空いたところなら、そこの色で点を足す
+            const { t, distance } = polar(event), wrapped = [...stops, [1, ...stops[0].slice(1)]], k = wrapped.findIndex(s => s[0] > t)
+            const [a, b] = [wrapped[k - 1], wrapped[k]]
+            if (distance < RADIUS - BAND || distance > RADIUS || stops.length >= 16 || t - a[0] < GAP || b[0] - t < GAP) return
+            stops.splice(k, 0, [t, ...[1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))])
+            drawEditor()
+            applyStops()
+        })
+        editor.addEventListener('pointermove', event => {
+            if (!drag) return
+            drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4
+            if (!drag.moved || !drag.index) return // 頭の点は動かさない
+            const stop = stops[drag.index], { distance } = polar(event)
+            let { t } = polar(event)
+            if (t - stop[0] > 0.5) t -= 1 // 上の端をまたいでも、反対の端へ飛ばない
+            if (stop[0] - t > 0.5) t += 1
+            stop[0] = Math.min((stops[drag.index + 1]?.[0] ?? 1) - GAP, Math.max(stops[drag.index - 1][0] + GAP, t))
+            drag.removing = stops.length > 2 && (distance < RADIUS - BAND * 2 || distance > RADIUS + BAND)
+            drawEditor()
+        })
+        const drop = () => {
+            if (!drag) return
+            const { index, moved, removing } = drag
+            drag = undefined
+            dragged = moved
+            if (removing) stops.splice(index, 1)
+            drawEditor()
+            if (moved) applyStops()
+        }
+        editor.addEventListener('pointerup', drop)
+        editor.addEventListener('pointercancel', drop)
+        editor.addEventListener('click', ({ target }) => { // 点を押したら、その点の色を選ぶ
+            const moved = dragged
+            dragged = false // キーボードで押したときは、直前のドラッグにかかわらず開く
+            const index = [...handles].indexOf(target)
+            if (index < 0 || moved) return
+            picking = index
+            picker.value = `#${toPaletteText([stops[picking]]).slice(0, 6)}`
+            picker.style.translate = target.style.translate
+            try { picker.showPicker() } catch { picker.click() }
+        })
+        picker.addEventListener('input', () => {
+            stops[picking].splice(1, 3, ...[1, 3, 5].map(i => parseInt(picker.value.slice(i, i + 2), 16)))
+            drawEditor()
+        })
+        picker.addEventListener('change', applyStops)
+
         const shareControl = { // ホーム画面から開くと URL の欄がないので、今の場所を渡せるようにする
             onAdd() {
                 const group = document.createElement('div')

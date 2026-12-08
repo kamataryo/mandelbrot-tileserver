@@ -21,6 +21,12 @@ function parsePalette(text) {
   return [...stops, [1, ...stops[0].slice(1)]]
 }
 
+/** parsePalette の逆。最後の頭の色の分は、なくてもよい */
+function toPaletteText(stops) {
+  const hex = rgb => rgb.map(v => v.toString(16).padStart(2, '0')).join('')
+  return stops.filter(([t]) => t < 1).map(([t, ...rgb], k) => hex(rgb) + (k ? `.${t.toFixed(4).slice(2).replace(/0+$/, '')}` : '')).join(',')
+}
+
 /** 目立たせる色。名前付きの並びは決めた色。それ以外は、いちばん鮮やかな色に、#333 の文字が読めるまで白を混ぜる */
 function keyColor(text) {
   const named = PALETTES.find(palette => palette.text === text)

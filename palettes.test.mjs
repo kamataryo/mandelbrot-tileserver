@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 
-const { PALETTES, parsePalette, keyColor } = vm.runInThisContext(
-  readFileSync(new URL('./docs/palettes.js', import.meta.url), 'utf8') + ';({ PALETTES, parsePalette, keyColor })')
+const { PALETTES, parsePalette, toPaletteText, keyColor } = vm.runInThisContext(
+  readFileSync(new URL('./docs/palettes.js', import.meta.url), 'utf8') + ';({ PALETTES, parsePalette, toPaletteText, keyColor })')
 
 test('名前付きの並びは、書き方を変える前と同じ色になる（共有済みの /c1 などの URL の色が変わらない）', () => {
   assert.deepEqual(PALETTES.map(({ text }) => parsePalette(text)), [
@@ -15,6 +15,11 @@ test('名前付きの並びは、書き方を変える前と同じ色になる�
     [[0, 0, 0, 0], [0.5, 255, 255, 255], [1, 0, 0, 0]],
   ])
   assert.deepEqual(PALETTES.map(({ text }) => keyColor(text)), ['#4aa3ff', '#ff5b4a', '#b57bff', '#aaa'])
+})
+
+test('並びを書き直すと元に戻る。名前付きの並びは同じ文字になる（/c1 などで呼べる）', () => {
+  for (const { text } of PALETTES) assert.equal(toPaletteText(parsePalette(text)), text)
+  assert.equal(toPaletteText([[0, 255, 0, 0], [0.05, 0, 255, 0], [1 / 3, 0, 0, 255]]), 'ff0000,00ff00.05,0000ff.3333')
 })
 
 test('位置を省いた色は等間隔に置き、書き方が違えば null', () => {
