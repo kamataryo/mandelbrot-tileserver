@@ -82,15 +82,18 @@
         .crosshair[hidden] {
             display: none;
         }
-        .maplibregl-ctrl.scale { /* 目盛り 1 つぶんの長さの物差しと、その長さ */
-            padding: 3px 8px 7px;
+        .maplibregl-ctrl:is(.scale, .label) { /* 目盛り 1 つぶんの長さの物差しと、その長さ。ジュリア集合を描いているときは、左上にその名前 */
+            padding: 3px 8px;
             border-radius: 6px;
             background: #000a;
             color: #fff;
             font: 13px/1.4 system-ui, sans-serif;
             pointer-events: none;
         }
-        .scale[hidden] {
+        .maplibregl-ctrl.scale {
+            padding-bottom: 7px;
+        }
+        :is(.scale, .label)[hidden] {
             display: none;
         }
         .scale sup {
@@ -406,8 +409,12 @@
         crosshair.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 3v12m0 10v12M3 20h12m10 0h12" stroke="#000a" stroke-width="4"/><path d="M20 3v12m0 10v12M3 20h12m10 0h12" stroke="#fff" stroke-width="2"/></svg>'
         crosshair.hidden = true
         const JULIA_MAX_ZOOM = 56 // ジュリア集合は倍精度だけで計算するので、これより深いと画素を見分けられない
+        const juliaLabel = document.createElement('div')
+        juliaLabel.className = 'maplibregl-ctrl label'
+        juliaLabel.textContent = 'Julia set'
         function useJulia(place) {
             julia = place
+            juliaLabel.hidden = !julia
             crosshair.hidden = true
             juliaButton?.setAttribute('aria-pressed', !!julia)
         }
@@ -931,6 +938,7 @@
             map.addControl(axesControl)
             map.addControl(captureControl)
             if (isApp && navigator.share) map.addControl(shareControl, 'top-left')
+            map.addControl({ onAdd: () => juliaLabel }, 'top-left')
             map.addControl({ onAdd: () => scale }, 'bottom-left')
             map.getContainer().append(cover, crosshair)
             cover.hidden = true
