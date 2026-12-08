@@ -11,9 +11,6 @@ function complex({ zoom, x, y }) {
     return `${part(zoom, x, 1)} ${im[0] === '-' ? '-' : '+'} ${im.replace('-', '')}i`
 }
 
-// ジュリア集合の場所では、カードの絵もジュリア集合にする。絵はどこでも同じ c = -0.8 + 0.156i のもの
-const JULIA_IMAGE = { image: '/ogp-julia.png', alt: 'A Julia set: chains of dark blue spirals ringed with orange on a blue background' }
-
 /** 場所のズームとタイル番号。julia はジュリア集合の c を選んだ場所。palette は /c のあとの番号か、= と並びそのもの。場所でなければ null */
 export function parse(path) {
     const P = String.raw`(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})`
@@ -27,7 +24,8 @@ export function describe(path) {
     const place = parse(path)
     if (!place) return null
     const zoom = Math.round(place.zoom)
+    // fallback は、その場所の絵が間に合わなかったときの決まった絵。ジュリア集合のほうは、どこでも同じ c = -0.8 + 0.156i のもの
     return place.julia
-        ? { title: `Julia Map z${zoom}`, description: `The Julia set for c = ${complex(place.julia)}.`, ...JULIA_IMAGE }
-        : { title: `Mandelbrot Map z${zoom}`, description: `The Mandelbrot set around ${complex(place)}.` }
+        ? { title: `Julia Map z${zoom}`, description: `The Julia set for c = ${complex(place.julia)}.`, fallback: '/ogp-julia.png' }
+        : { title: `Mandelbrot Map z${zoom}`, description: `The Mandelbrot set around ${complex(place)}.`, fallback: '/ogp.png' }
 }
