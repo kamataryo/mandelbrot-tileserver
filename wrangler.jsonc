@@ -2,6 +2,7 @@
 {
   "name": "mandelbrot-tileserver",
   "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./docs", "not_found_handling": "single-page-application" }, // 場所はパスに入れるので、どのパスでも index.html を返す
+  "main": "worker.js", // docs にないパスに index.html を返す
+  "assets": { "directory": "./docs", "binding": "ASSETS" },
   "previews": {} // master 以外のブランチを wrangler preview で公開するのに要る
 }
