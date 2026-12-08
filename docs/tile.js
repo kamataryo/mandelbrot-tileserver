@@ -128,15 +128,23 @@ function* juliaIterations(z, x, y, size, margin, [cr, ci]) {
   return result
 }
 
-const COLORS = PALETTES.map(stops => Uint32Array.from({ length: 4096 }, (_, i) => {
-  const t = i / 4096, k = stops.findIndex(s => s[0] > t), a = stops[k - 1], b = stops[k]
-  const [r, g, bl] = [1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))
-  return (255 << 24 | bl << 16 | g << 8 | r) >>> 0
-}))
+// 色の並び（palettes.js の書き方）ごとに、4096 段の色の表を作っておく
+const tables = new Map()
+function colors(palette) {
+  if (!tables.has(palette)) {
+    const stops = parsePalette(palette)
+    tables.set(palette, Uint32Array.from({ length: 4096 }, (_, i) => {
+      const t = i / 4096, k = stops.findIndex(s => s[0] > t), a = stops[k - 1], b = stops[k]
+      const [r, g, bl] = [1, 2, 3].map(c => Math.round(a[c] + (b[c] - a[c]) * (t - a[0]) / (b[0] - a[0])))
+      return (255 << 24 | bl << 16 | g << 8 | r) >>> 0
+    }))
+  }
+  return tables.get(palette)
+}
 
 // 隣のタイルや前後のズームと色がつながるよう、反復数だけで色を決める。
 // 平方根にすると、浅い場所の数回の差も、深い場所の数千回の差も見分けられる
-const color = (v, palette) => v < 0 ? 0xff000000 : COLORS[palette][Math.sqrt(v) * 0.2 * 4096 & 4095]
+const color = (v, table) => v < 0 ? 0xff000000 : table[Math.sqrt(v) * 0.2 * 4096 & 4095]
 
 // ---- 地形にするときの高さ ----
 // 反復数が 2 倍になるごとに 1 上がる。集合の縁では反復数が画素ごとに激しく変わって針の山になるので、
@@ -203,7 +211,7 @@ const breathe = () => new Promise(resolve => {
 })
 
 /** PNG の ArrayBuffer。途中で isCancelled() が true になったら null */
-async function tile({ z, x, y, size, dem, palette = 0, julia }, isCancelled = () => false) {
+async function tile({ z, x, y, size, dem, palette = PALETTES[0].text, julia }, isCancelled = () => false) {
   const steps = dem ? heights(z, x, y, size, julia) : iterations(z, x, y, size, 0, julia)
   let step
   while (!(step = steps.next()).done) {
@@ -211,7 +219,7 @@ async function tile({ z, x, y, size, dem, palette = 0, julia }, isCancelled = ()
     if (isCancelled()) return null
   }
   const image = new ImageData(size, size)
-  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, dem ? elevation : v => color(v, palette)))
+  new Uint32Array(image.data.buffer).set(Uint32Array.from(step.value, dem ? elevation : v => color(v, colors(palette))))
   const canvas = new OffscreenCanvas(size, size)
   canvas.getContext('2d').putImageData(image, 0, 0)
   return (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer()

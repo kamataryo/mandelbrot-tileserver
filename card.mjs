@@ -16,7 +16,7 @@ const JULIA_IMAGE = { image: '/ogp-julia.png', alt: 'A Julia set: chains of dark
 
 export function describe(path) {
     const P = String.raw`(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})`
-    const match = path.match(new RegExp(String.raw`^\/${P}(?:\/-?\d{1,3}(?:\.\d+)?\/\d{1,2}(?:\.\d+)?)?(?:\/j${P.replaceAll('\\/', ',')})?(?:\/c\d)?$`))
+    const match = path.match(new RegExp(String.raw`^\/${P}(?:\/-?\d{1,3}(?:\.\d+)?\/\d{1,2}(?:\.\d+)?)?(?:\/j${P.replaceAll('\\/', ',')})?(?:\/c(?:\d|=[0-9a-fA-F.,]{1,200}))?$`))
     if (!match || match[1] < OFFSET) return null
     const zoom = Math.round(match[1])
     return match[4] >= OFFSET
