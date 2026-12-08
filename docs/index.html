@@ -160,7 +160,7 @@
             mask: radial-gradient(closest-side, transparent calc(100% - 28px), #000 calc(100% - 27px));
             cursor: copy;
         }
-        #palettes :is(.stop, input) { /* 輪の上の点。輪に沿って動かし、押すと色を選び、輪の外へ出すと消える */
+        #palettes :is(.stop, input) { /* 輪の上の点。輪に沿って動かし、押すと色を選び、真ん中へ持っていくと消える */
             position: absolute;
             top: 50%;
             left: 50%;
@@ -173,6 +173,26 @@
             border-radius: 50%;
             box-shadow: 0 0 0 1px #0006, 0 1px 3px #0006;
             cursor: grab;
+        }
+        #palettes .trash { /* 点を動かしている間だけ、真ん中に出す。点が重なったら濃くし、離すと消す */
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 40px;
+            height: 40px;
+            margin: -20px;
+            opacity: 0.25;
+            fill: none;
+            stroke: #333;
+            stroke-width: 2.5;
+            stroke-linecap: round;
+            pointer-events: none;
+        }
+        #palettes .editor:not(.dragging) .trash {
+            display: none;
+        }
+        #palettes .editor.removing .trash {
+            opacity: 1;
         }
         #palettes input { /* 点の色を選ぶ。選ぶ画面が点のそばに出るよう、点に重ねておく */
             opacity: 0;
@@ -445,7 +465,7 @@
     </dialog>
     <div id="palettes" popover aria-label="Colors">
         <div class="presets"></div>
-        <div class="editor"><div class="ring"></div><input type="color" tabindex="-1" aria-hidden="true"></div>
+        <div class="editor"><div class="ring"></div><input type="color" tabindex="-1" aria-hidden="true"><svg class="trash" viewBox="0 0 40 40" aria-hidden="true"><path d="m12 12 16 16m0-16L12 28"/></svg></div>
     </div>
     <script src="/palettes.js"></script>
     <script src="/movie.js"></script>
@@ -837,7 +857,7 @@
         // 色のボタンで開く。名前付きの並びを選ぶか、輪の上の点で並びを作る。地図に反映するのは、指を離したときと、色を選び終えたとき
         const editor = document.querySelector('#palettes .editor'), [ring, picker] = editor.children
         const handles = editor.getElementsByClassName('stop')
-        const RADIUS = 100, BAND = 28, GAP = 0.01 // 輪の外側の半径と太さ（px）。点どうしの位置の最小の差
+        const RADIUS = 100, BAND = 28, TRASH = 44, GAP = 0.01 // 輪の外側の半径と太さ、消すところの半径（px）。点どうしの位置の最小の差
         let stops = [], drag, dragged // 作っている並び（頭の点の位置はいつも 0）。動かしている点。直前に動かしたか
         let picking // 色を選んでいる点の番号
         for (const [n, { text }] of PALETTES.entries()) {
@@ -854,11 +874,13 @@
             ring.style.background = conic([...stops, [1, ...stops[0].slice(1)]])
             while (handles.length > stops.length) handles[handles.length - 1].remove()
             while (handles.length < stops.length) Object.assign(editor.appendChild(document.createElement('button')), { type: 'button', className: 'stop' })
+            editor.classList.toggle('dragging', !!(drag?.moved && drag.index && stops.length > 2)) // 頭の点と、残り 2 色のときは消せない
+            editor.classList.toggle('removing', !!drag?.removing)
             stops.forEach(([t, ...rgb], k) => {
-                const r = RADIUS - BAND / 2
-                Object.assign(handles[k].style, {
-                    translate: `${Math.sin(t * 2 * Math.PI) * r}px ${-Math.cos(t * 2 * Math.PI) * r}px`,
-                    background: `rgb(${rgb})`, opacity: drag?.removing && k === drag.index ? 0.3 : '',
+                const r = RADIUS - BAND / 2, removing = drag?.removing && k === drag.index
+                Object.assign(handles[k].style, { // 消すところでは、指について行く
+                    translate: removing ? drag.point : `${Math.sin(t * 2 * Math.PI) * r}px ${-Math.cos(t * 2 * Math.PI) * r}px`,
+                    background: `rgb(${rgb})`, opacity: removing ? 0.5 : '',
                 })
                 handles[k].ariaLabel = `Color ${k + 1}`
             })
@@ -871,7 +893,7 @@
         }
         const polar = ({ clientX, clientY }) => { // 輪の中心から見た向き（上から時計回りに 0 〜 1）と距離
             const { left, top, width, height } = editor.getBoundingClientRect(), dx = clientX - left - width / 2, dy = clientY - top - height / 2
-            return { t: (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1, distance: Math.hypot(dx, dy) }
+            return { t: (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1, distance: Math.hypot(dx, dy), point: `${dx}px ${dy}px` }
         }
         document.getElementById('palettes').addEventListener('toggle', ({ newState }) => {
             if (newState !== 'open') return
@@ -898,12 +920,15 @@
             if (!drag) return
             drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4
             if (!drag.moved || !drag.index) return // 頭の点は動かさない
-            const stop = stops[drag.index], { distance } = polar(event)
+            const stop = stops[drag.index], { distance, point } = polar(event)
             let { t } = polar(event)
-            if (t - stop[0] > 0.5) t -= 1 // 上の端をまたいでも、反対の端へ飛ばない
-            if (stop[0] - t > 0.5) t += 1
-            stop[0] = Math.min((stops[drag.index + 1]?.[0] ?? 1) - GAP, Math.max(stops[drag.index - 1][0] + GAP, t))
-            drag.removing = stops.length > 2 && (distance < RADIUS - BAND * 2 || distance > RADIUS + BAND)
+            drag.removing = stops.length > 2 && distance < TRASH
+            drag.point = point
+            if (!drag.removing) {
+                if (t - stop[0] > 0.5) t -= 1 // 上の端をまたいでも、反対の端へ飛ばない
+                if (stop[0] - t > 0.5) t += 1
+                stop[0] = Math.min((stops[drag.index + 1]?.[0] ?? 1) - GAP, Math.max(stops[drag.index - 1][0] + GAP, t))
+            }
             drawEditor()
         })
         const drop = () => {
