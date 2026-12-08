@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import zlib from 'node:zlib'
-import { parse } from '../card.mjs'
+import { JULIA_MAX_ZOOM, MAX_ZOOM, parse } from '../card.mjs'
 
 // ページの Web Worker と同じく、docs のスクリプトを読み込む
 globalThis.importScripts = file => vm.runInThisContext(readFileSync(new URL(file, new URL('../docs/', import.meta.url)), 'utf8'))
@@ -16,7 +16,6 @@ const { colors, color, PALETTES, parsePalette } = vm.runInThisContext('({ colors
 const WIDTH = 1200, HEIGHT = 630
 // 絵を一辺 SIDE の正方形に分け、別々のスレッドで描く。正方形は、4 画素四方のタイルのまわりに、iterations の margin を広げたもの
 const SIDE = 320, COLS = Math.ceil(WIDTH / SIDE), ROWS = Math.ceil(HEIGHT / SIDE)
-const MAX_ZOOM = 899, JULIA_MAX_ZOOM = 56 // index.html の MAX_TILE_ZOOM - 1 と JULIA_MAX_ZOOM
 
 /** 描く絵を決めるもの。z は 4 画素四方のタイルの段、x と y は真ん中のタイル。場所でなければ null */
 export function view(path) {

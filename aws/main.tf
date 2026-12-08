@@ -25,6 +25,19 @@ resource "aws_s3_bucket" "og" {
   bucket_prefix = "mandelbrot-og-" # 新しいバケットは、はじめから公開されない
 }
 
+# 好きな場所を描かせ続けられても増え続けないよう、描いてから 30 日で消す。消えた絵は、次に頼まれたときに描き直す
+resource "aws_s3_bucket_lifecycle_configuration" "og" {
+  bucket = aws_s3_bucket.og.id
+  rule {
+    id     = "expire"
+    status = "Enabled"
+    filter {}
+    expiration {
+      days = 30
+    }
+  }
+}
+
 # リポジトリと同じ並びで zip にする。og.mjs は ../card.mjs と ../docs を読む
 data "archive_file" "og" {
   type        = "zip"
@@ -79,9 +92,10 @@ resource "aws_lambda_function" "og" {
   # 作ったばかりのアカウントは 3008 MB までのことがある。そのときは下げるか、Service Quotas で上限を上げる
   memory_size = 10240
   timeout     = 60 # クローラーが待てなくても描き終え、S3 に置いて次から出す
-  # 誰でも好きな場所を描かせられるので、同時に描く数を抑える。
+  # 誰でも好きな場所を描かせられるので、同時に描く数を抑える。描かせ続けられたときの費用は、ほぼこの数 × メモリで決まり、
+  # 2 本がひと月ずっと埋まると、Lambda だけで約 700 ドル（東京、arm64）。
   # アカウントの同時実行数が 10 のままだと、予約できずに apply が失敗する（予約しない分を 10 残す決まり）
-  reserved_concurrent_executions = 4
+  reserved_concurrent_executions = 2
   environment {
     variables = { BUCKET = aws_s3_bucket.og.bucket, KEY = random_password.key.result }
   }
