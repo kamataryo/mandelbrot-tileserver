@@ -118,3 +118,9 @@ dist
 .pnp.*
 
 
+
+# Terraform（aws/）。.terraform.lock.hcl はコミットする
+.terraform/
+*.tfstate
+*.tfstate.*
+aws/og.zip
