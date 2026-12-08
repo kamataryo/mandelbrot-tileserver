@@ -10,9 +10,10 @@ function magnification(zoom) {
     return `${a}×10${[...e].map(d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('')}`
 }
 
-// そのズームより 12 段細かいタイルの番号を、c の実部か虚部にする。桁数は、そのズームで見分けられるくらい（16 桁まで）
+// そのズームより 12 段細かいタイルの番号を、c の実部か虚部にする。桁数は、そのズームで見分けられるくらい。
+// 人がだいたいの場所をつかめれば足りるので（正確な場所は URL にある）、小数 6 桁まで
 function part(zoom, tile, sign) {
-    const level = Math.floor(zoom) + 12, digits = Math.min(16, Math.max(3, Math.ceil((zoom - OFFSET) * Math.log10(2)) + 2))
+    const level = Math.floor(zoom) + 12, digits = Math.min(6, Math.max(3, Math.ceil((zoom - OFFSET) * Math.log10(2)) + 2))
     return (sign * Number(tile - (1n << BigInt(level - 1))) * 2 ** (22 - level)).toFixed(digits)
 }
 function complex({ zoom, x, y }) {
