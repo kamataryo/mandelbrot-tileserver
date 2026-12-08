@@ -11,12 +11,15 @@ function complex(zoom, x, y) {
     return `${part(zoom, x, 1)} ${im[0] === '-' ? '-' : '+'} ${im.replace('-', '')}i`
 }
 
+// ジュリア集合の場所では、カードの絵もジュリア集合にする。絵はどこでも同じ c = -0.8 + 0.156i のもの
+const JULIA_IMAGE = { image: '/ogp-julia.png', alt: 'A Julia set: chains of dark blue spirals ringed with orange on a blue background' }
+
 export function describe(path) {
     const P = String.raw`(\d{1,3}(?:\.\d+)?)\/(\d{1,300})\/(\d{1,300})`
     const match = path.match(new RegExp(String.raw`^\/${P}(?:\/-?\d{1,3}(?:\.\d+)?\/\d{1,2}(?:\.\d+)?)?(?:\/j${P.replaceAll('\\/', ',')})?(?:\/c\d)?$`))
     if (!match || match[1] < OFFSET) return null
     const zoom = Math.round(match[1])
     return match[4] >= OFFSET
-        ? { title: `Julia Map z${zoom}`, description: `The Julia set for c = ${complex(...match.slice(4, 7))}.` }
+        ? { title: `Julia Map z${zoom}`, description: `The Julia set for c = ${complex(...match.slice(4, 7))}.`, ...JULIA_IMAGE }
         : { title: `Mandelbrot Map z${zoom}`, description: `The Mandelbrot set around ${complex(...match.slice(1, 4))}.` }
 }
