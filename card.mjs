@@ -1,5 +1,14 @@
 // 場所の URL のパスから、共有したリンクのカードに出すタイトルと説明を作る。パスの書き方は docs/index.html の toPath と同じ
-const OFFSET = 20 // これより引いた場所は、既定の場所として開く
+const OFFSET = 20 // これより引いた場所は、既定の場所として開く。集合の全体が画面に収まるズーム
+export const MAX_ZOOM = 899, JULIA_MAX_ZOOM = 56 // ページで潜れる深さ。index.html の MAX_TILE_ZOOM - 1 と JULIA_MAX_ZOOM
+
+// 集合の全体が画面に収まるズームからの倍率。1000 倍からは 1.4×10¹⁷ のように書く。index.html の magnification と同じ
+function magnification(zoom) {
+    const times = 2 ** (zoom - OFFSET)
+    if (Math.round(times) < 1000) return String(Math.round(times))
+    const [a, e] = times.toExponential(1).split('e+')
+    return `${a}×10${[...e].map(d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('')}`
+}
 
 // そのズームより 12 段細かいタイルの番号を、c の実部か虚部にする。桁数は、そのズームで見分けられるくらい（16 桁まで）
 function part(zoom, tile, sign) {
@@ -23,9 +32,9 @@ export function parse(path) {
 export function describe(path) {
     const place = parse(path)
     if (!place) return null
-    const zoom = Math.round(place.zoom)
+    const times = magnification(Math.min(place.zoom, place.julia ? JULIA_MAX_ZOOM : MAX_ZOOM))
     // fallback は、その場所の絵が間に合わなかったときの決まった絵。ジュリア集合のほうは、どこでも同じ c = -0.8 + 0.156i のもの
     return place.julia
-        ? { title: `Julia Map z${zoom}`, description: `The Julia set for c = ${complex(place.julia)}.`, fallback: '/ogp-julia.png' }
-        : { title: `Mandelbrot Map z${zoom}`, description: `The Mandelbrot set around ${complex(place)}.`, fallback: '/ogp.png' }
+        ? { title: `Julia Map ×${times}`, description: `The Julia set for c = ${complex(place.julia)}, magnified ${times} times.`, fallback: '/ogp-julia.png' }
+        : { title: `Mandelbrot Map ×${times}`, description: `The Mandelbrot set around ${complex(place)}, magnified ${times} times.`, fallback: '/ogp.png' }
 }

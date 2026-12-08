@@ -1010,10 +1010,17 @@
             }
             return { re: decimal(x - CENTER), im: decimal(CENTER - y) }
         }
+        // 集合の全体が画面に収まるズームからの倍率。1000 倍からは 1.4×10¹⁷ のように書く。共有したリンクのカードのタイトル（card.mjs）と同じ
+        function magnification(zoom) {
+            const times = 2 ** (zoom - OFFSET)
+            if (Math.round(times) < 1000) return String(Math.round(times))
+            const [a, e] = times.toExponential(1).split('e+')
+            return `${a}×10${[...e].map(d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('')}`
+        }
         function save() {
             const position = { ...getPosition(), bearing: map.getBearing(), pitch: map.getPitch() }, { zoom } = position
             history.replaceState(null, '', toPath(position))
-            document.title = `${julia ? 'Julia' : 'Mandelbrot'} Map z${Math.round(zoom)}`
+            document.title = `${julia ? 'Julia' : 'Mandelbrot'} Map ×${magnification(zoom)}`
             track()
             if (isApp) try { localStorage.place = location.pathname } catch {} // 保存を禁じられていても、地図は動かす
         }
